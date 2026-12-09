@@ -1,0 +1,25 @@
+# .NET build & publish outputs
+**/bin/
+**/obj/
+daemon/publish/
+*.user
+*.suo
+*.pdb
+*.nupkg
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local test feed & scratch files
+scratch_feed/
+*.log
+*.tmp
+
+# OS & IDE
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

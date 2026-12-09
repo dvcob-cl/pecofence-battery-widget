@@ -1,0 +1,406 @@
+// MIT License - Ported from battery-hub/battery-hub (razer.js, razer-devices.js, table.js)
+using PecoBatteryDaemon.Native;
+
+namespace PecoBatteryDaemon.Drivers;
+
+public sealed class RazerDriver : IHidBatteryDriver
+{
+    public string DriverId => "razer";
+    private const int RazerVid = 0x1532;
+    private const int ReportSize = 90;
+    private const byte ClassMisc = 0x07;
+    private const byte CmdBattery = 0x80;
+    private const byte CmdCharging = 0x84;
+    private const byte StatusNew = 0x00;
+    private const byte StatusBusy = 0x01;
+    private const byte StatusOk = 0x02;
+    private const byte StatusTimeout = 0x04;
+
+    private static readonly Dictionary<int, (byte Tid, string Name, string Kind, bool Wired)> FeatureDevices = new()
+    {
+        [0x001f] = (0xff, "Razer Naga Epic", "mouse", false),
+        [0x0024] = (0xff, "Razer Mamba 2012 (Wired)", "mouse", true),
+        [0x0025] = (0xff, "Razer Mamba 2012 Wireless", "mouse", false),
+        [0x0032] = (0xff, "Razer Ouroboros", "mouse", false),
+        [0x003e] = (0xff, "Razer Naga Epic Chroma", "mouse", false),
+        [0x003f] = (0xff, "Razer Naga Epic Chroma Dock", "mouse", false),
+        [0x0044] = (0xff, "Razer Mamba (Wired)", "mouse", true),
+        [0x0045] = (0xff, "Razer Mamba Wireless", "mouse", false),
+        [0x0059] = (0x3f, "Razer Lancehead (Wired)", "mouse", true),
+        [0x005a] = (0x3f, "Razer Lancehead Wireless", "mouse", false),
+        [0x0062] = (0x1f, "Razer Atheris Receiver", "mouse", false),
+        [0x006f] = (0x3f, "Razer Lancehead Wireless Receiver", "mouse", false),
+        [0x0070] = (0x3f, "Razer Lancehead Wireless (Wired)", "mouse", true),
+        [0x0072] = (0x3f, "Razer Mamba Wireless Receiver", "mouse", false),
+        [0x0073] = (0x3f, "Razer Mamba Wireless (Wired)", "mouse", true),
+        [0x0077] = (0x1f, "Razer Pro Click Receiver", "mouse", false),
+        [0x007a] = (0xff, "Razer Viper Ultimate (Wired)", "mouse", true),
+        [0x007b] = (0xff, "Razer Viper Ultimate Wireless", "mouse", false),
+        [0x007c] = (0x3f, "Razer DeathAdder V2 Pro (Wired)", "mouse", true),
+        [0x007d] = (0x3f, "Razer DeathAdder V2 Pro Wireless", "mouse", false),
+        [0x0080] = (0x1f, "Razer Pro Click (Wired)", "mouse", true),
+        [0x0083] = (0xff, "Razer Basilisk X HyperSpeed", "mouse", false),
+        [0x0086] = (0x1f, "Razer Basilisk Ultimate (Wired)", "mouse", true),
+        [0x0088] = (0x1f, "Razer Basilisk Ultimate Receiver", "mouse", false),
+        [0x008f] = (0x1f, "Razer Naga Pro (Wired)", "mouse", true),
+        [0x0090] = (0x1f, "Razer Naga Pro Wireless", "mouse", false),
+        [0x0094] = (0x1f, "Razer Orochi V2 Receiver", "mouse", false),
+        [0x0095] = (0x1f, "Razer Orochi V2 Bluetooth", "mouse", false),
+        [0x009a] = (0x1f, "Razer Pro Click Mini Receiver", "mouse", false),
+        [0x009c] = (0x1f, "Razer DeathAdder V2 X HyperSpeed", "mouse", false),
+        [0x009e] = (0x1f, "Razer Viper Mini SE (Wired)", "mouse", true),
+        [0x009f] = (0x1f, "Razer Viper Mini SE Wireless", "mouse", false),
+        [0x00a4] = (0x1f, "Razer Mouse Dock Pro", "mouse", false),
+        [0x00a5] = (0x1f, "Razer Viper V2 Pro (Wired)", "mouse", true),
+        [0x00a6] = (0x1f, "Razer Viper V2 Pro Wireless", "mouse", false),
+        [0x00a7] = (0x1f, "Razer Naga V2 Pro (Wired)", "mouse", true),
+        [0x00a8] = (0x1f, "Razer Naga V2 Pro Wireless", "mouse", false),
+        [0x00aa] = (0x1f, "Razer Basilisk V3 Pro (Wired)", "mouse", true),
+        [0x00ab] = (0x1f, "Razer Basilisk V3 Pro Wireless", "mouse", false),
+        [0x00af] = (0x1f, "Razer Cobra Pro (Wired)", "mouse", true),
+        [0x00b0] = (0x1f, "Razer Cobra Pro Wireless", "mouse", false),
+        [0x00b3] = (0x1f, "Razer HyperPolling Wireless Dongle", "mouse", false),
+        [0x00b4] = (0x1f, "Razer Naga V2 HyperSpeed Receiver", "mouse", false),
+        [0x00b6] = (0x1f, "Razer DeathAdder V3 Pro (Wired)", "mouse", true),
+        [0x00b7] = (0x1f, "Razer DeathAdder V3 Pro Wireless", "mouse", false),
+        [0x00b8] = (0x1f, "Razer Viper V3 HyperSpeed", "mouse", false),
+        [0x00b9] = (0x1f, "Razer Basilisk V3 X HyperSpeed", "mouse", false),
+        [0x00be] = (0x1f, "Razer DeathAdder V4 Pro (Wired)", "mouse", true),
+        [0x00bf] = (0x1f, "Razer DeathAdder V4 Pro Wireless", "mouse", false),
+        [0x00c0] = (0x1f, "Razer Viper V3 Pro (Wired)", "mouse", true),
+        [0x00c1] = (0x1f, "Razer Viper V3 Pro Wireless", "mouse", false),
+        [0x00c2] = (0x1f, "Razer DeathAdder V3 Pro (Wired)", "mouse", true),
+        [0x00c3] = (0x1f, "Razer DeathAdder V3 Pro Wireless", "mouse", false),
+        [0x00c4] = (0x1f, "Razer DeathAdder V3 HyperSpeed (Wired)", "mouse", true),
+        [0x00c5] = (0x1f, "Razer DeathAdder V3 HyperSpeed Wireless", "mouse", false),
+        [0x00cc] = (0x1f, "Razer Basilisk V3 Pro 35K (Wired)", "mouse", true),
+        [0x00cd] = (0x1f, "Razer Basilisk V3 Pro 35K Wireless", "mouse", false),
+        [0x00d0] = (0x1f, "Razer Pro Click V2 (Wired)", "mouse", true),
+        [0x00d1] = (0x1f, "Razer Pro Click V2 Wireless", "mouse", false),
+        [0x00da] = (0x1f, "Razer Cobra HyperSpeed (Wired)", "mouse", true),
+        [0x00db] = (0x1f, "Razer Cobra HyperSpeed Wireless", "mouse", false),
+        [0x00de] = (0x1f, "Razer Viper V3 Pro SE (Wired)", "mouse", true),
+        [0x00df] = (0x1f, "Razer Viper V3 Pro SE Wireless", "mouse", false),
+        [0x00e2] = (0x1f, "Razer Basilisk V4 Pro (Wired)", "mouse", true),
+        [0x00e3] = (0x1f, "Razer Basilisk V4 Pro Receiver", "mouse", false),
+        [0x00e5] = (0x1f, "Razer Viper V4 Pro (Wired)", "mouse", true),
+        [0x00e6] = (0x1f, "Razer Viper V4 Pro Wireless", "mouse", false),
+        [0x00e7] = (0x1f, "Razer Naga V3 Pro (Wired)", "mouse", true),
+        [0x00e8] = (0x1f, "Razer Naga V3 Pro HyperSpeed", "mouse", false),
+        [0x0258] = (0x1f, "Razer BlackWidow V3 Mini (Wired)", "keyboard", true),
+        [0x025a] = (0x3f, "Razer BlackWidow V3 Pro (Wired)", "keyboard", true),
+        [0x025c] = (0x9f, "Razer BlackWidow V3 Pro Wireless", "keyboard", false),
+        [0x0271] = (0x9f, "Razer BlackWidow V3 Mini Wireless", "keyboard", false),
+        [0x0290] = (0x9f, "Razer DeathStalker V2 Pro Wireless", "keyboard", false),
+        [0x0296] = (0x9f, "Razer DeathStalker V2 Pro TKL Wireless", "keyboard", false),
+        [0x02ba] = (0x9f, "Razer BlackWidow V4 Mini Wireless", "keyboard", false),
+        [0x02d2] = (0x9f, "Razer BlackWidow V4 LP TKL Wireless", "keyboard", false),
+        [0x02d5] = (0x9f, "Razer BlackWidow V4 TKL Wireless", "keyboard", false),
+    };
+
+    // MediaTek / BlackShark 耳机 PID 表（涵盖 BlackShark V2 Pro 2023 0x0555, V2 HyperSpeed 0x0565, Barracuda X Chroma 0x0574 等）
+    private static readonly Dictionary<int, (string Name, byte Domain, bool IsAvnera)> HeadsetDevices = new()
+    {
+        [0x0555] = ("Razer BlackShark V2 Pro (2023)", 0x80, false),
+        [0x0565] = ("Razer BlackShark V2 HyperSpeed", 0x80, false),
+        [0x056c] = ("Razer Kraken V4", 0x80, false),
+        [0x056e] = ("Razer BlackShark V2 HyperSpeed (Cable)", 0x00, false),
+        [0x056b] = ("Razer Kraken V4 (Cable)", 0x00, false),
+        [0x0567] = ("Razer Kraken V4 Pro (Cable)", 0x00, false),
+        [0x0574] = ("Razer Barracuda X Chroma", 0x80, false),
+        [0x0528] = ("Razer BlackShark V2 Pro (2020)", 0x80, true),
+        [0x051c] = ("Razer Nari", 0x80, true),
+        [0x0536] = ("Razer Barracuda X (2021)", 0x80, true),
+    };
+
+    private readonly Dictionary<string, string> _workingChannelPath = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Matches(HidLogicalDevice device) =>
+        device.VendorId == RazerVid &&
+        (FeatureDevices.ContainsKey(device.ProductId) || HeadsetDevices.ContainsKey(device.ProductId));
+
+    public static byte[] BuildFeatureRequest(byte transactionId, byte commandId)
+    {
+        var report = new byte[ReportSize];
+        report[1] = transactionId;
+        report[5] = 0x02;
+        report[6] = ClassMisc;
+        report[7] = commandId;
+        byte xor = 0;
+        for (int i = 2; i < 88; i++) xor ^= report[i];
+        report[88] = xor;
+        return report;
+    }
+
+    public static byte[]? ParseFeatureReply(byte[] report, byte commandId)
+    {
+        if (report.Length < ReportSize) return null;
+        if (report[0] != StatusOk || report[6] != ClassMisc || report[7] != commandId) return null;
+        return report[8..88];
+    }
+
+    public async Task<HidDriverOutcome> ReadBatteryAsync(HidLogicalDevice device, CancellationToken ct)
+    {
+        if (HeadsetDevices.TryGetValue(device.ProductId, out var hs))
+            return await ReadHeadsetAsync(device, hs, ct);
+
+        if (!FeatureDevices.TryGetValue(device.ProductId, out var spec))
+            return new HidDriverOutcome { Success = false, Note = "unsupported razer pid" };
+
+        var channels = OrderChannels(device);
+        HidDriverOutcome? bestFailure = null;
+        int bestWeight = 0;
+
+        foreach (var ch in channels)
+        {
+            if (ct.IsCancellationRequested) break;
+            var outcome = await TryReadFeatureChannelAsync(ch, spec.Tid, spec.Name, spec.Kind, spec.Wired, ct);
+            if (outcome.Success)
+            {
+                _workingChannelPath[device.Id] = ch.Path;
+                return outcome;
+            }
+            if (outcome.IsAsleepOrOff)
+            {
+                _workingChannelPath[device.Id] = ch.Path;
+                return outcome;
+            }
+            int w = outcome.Note == "timeout" ? 2 : 1;
+            if (w > bestWeight) { bestWeight = w; bestFailure = outcome; }
+        }
+
+        _workingChannelPath.Remove(device.Id);
+        return bestFailure ?? new HidDriverOutcome
+        {
+            Success = false,
+            DisplayName = spec.Name,
+            Kind = spec.Kind,
+            Vendor = "Razer",
+            Transport = spec.Wired ? "usb" : "2.4g",
+            Note = "no command channel"
+        };
+    }
+
+    private IEnumerable<HidChannelInfo> OrderChannels(HidLogicalDevice device)
+    {
+        if (_workingChannelPath.TryGetValue(device.Id, out var known))
+        {
+            var found = device.Channels.FirstOrDefault(c => string.Equals(c.Path, known, StringComparison.OrdinalIgnoreCase));
+            if (found != null) return new[] { found };
+        }
+        return device.Channels
+            .OrderByDescending(c => c.FeatureReportLength >= ReportSize ? 1 : 0)
+            .ThenBy(c => c.InterfaceNumber)
+            .ThenByDescending(c => c.UsagePage == 0x01 && c.Usage == 0x02 ? 1 : 0);
+    }
+
+    private static async Task<HidDriverOutcome> TryReadFeatureChannelAsync(
+        HidChannelInfo ch, byte tid, string name, string kind, bool wired, CancellationToken ct)
+    {
+        using var handle = HidDeviceSession.OpenReadWrite(ch.Path);
+        if (handle == null)
+            return new HidDriverOutcome { Success = false, Note = "cannot open" };
+
+        var lvlResult = await AskFeatureAsync(handle, tid, CmdBattery, ct);
+        if (lvlResult.Status == StatusTimeout)
+        {
+            return new HidDriverOutcome
+            {
+                Success = false,
+                IsAsleepOrOff = true,
+                DisplayName = name,
+                Kind = kind,
+                Vendor = "Razer",
+                Transport = wired ? "usb" : "2.4g",
+                Note = "device is not answering"
+            };
+        }
+        if (lvlResult.Args == null)
+            return new HidDriverOutcome { Success = false, Note = lvlResult.Note };
+
+        byte rawLevel = lvlResult.Args[1];
+        if (rawLevel == 0)
+        {
+            return new HidDriverOutcome
+            {
+                Success = false,
+                IsAsleepOrOff = true,
+                DisplayName = name,
+                Kind = kind,
+                Vendor = "Razer",
+                Transport = wired ? "usb" : "2.4g",
+                Note = "device is off"
+            };
+        }
+
+        bool? charging = null;
+        var chgResult = await AskFeatureAsync(handle, tid, CmdCharging, ct);
+        if (chgResult.Args != null)
+            charging = chgResult.Args[1] != 0;
+
+        int percent = Math.Clamp((int)Math.Round((rawLevel * 100.0) / 255.0), 1, 100);
+        return new HidDriverOutcome
+        {
+            Success = true,
+            Capacity = percent,
+            Charging = charging ?? wired,
+            DisplayName = name,
+            Kind = kind,
+            Vendor = "Razer",
+            Transport = wired ? "usb" : "2.4g"
+        };
+    }
+
+    private static async Task<(byte Status, byte[]? Args, string Note)> AskFeatureAsync(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, byte tid, byte cmd, CancellationToken ct)
+    {
+        var req = new byte[ReportSize + 1];
+        req[0] = 0x00;
+        var payload = BuildFeatureRequest(tid, cmd);
+        Buffer.BlockCopy(payload, 0, req, 1, ReportSize);
+
+        if (!HidDeviceSession.SendFeatureReport(handle, req))
+            return (0xff, null, "set-feature failed");
+
+        for (int i = 0; i < 8; i++)
+        {
+            await Task.Delay(40, ct);
+            var raw = HidDeviceSession.GetFeatureReport(handle, 0x00, ReportSize + 1);
+            if (raw == null || raw.Length < ReportSize + 1) continue;
+            var report = raw[1..];
+            if (report[0] == StatusBusy || report[0] == StatusNew) continue;
+            if (report[0] == StatusTimeout && report[6] == ClassMisc && report[7] == cmd)
+                return (StatusTimeout, null, "timeout");
+            var args = ParseFeatureReply(report, cmd);
+            if (args != null) return (StatusOk, args, "ok");
+            return (report[0], null, "rejected");
+        }
+        return (0xff, null, "timeout");
+    }
+
+    private static async Task<HidDriverOutcome> ReadHeadsetAsync(
+        HidLogicalDevice device, (string Name, byte Domain, bool IsAvnera) hs, CancellationToken ct)
+    {
+        if (hs.IsAvnera)
+        {
+            var avneraCh = device.Channels.FirstOrDefault(c => c.UsagePage == 0xff00 && c.Usage == 0x01)
+                           ?? device.Channels.FirstOrDefault(c => c.UsagePage >= 0xff00);
+            if (avneraCh != null)
+            {
+                using var handle = HidDeviceSession.OpenReadWrite(avneraCh.Path);
+                if (handle != null)
+                {
+                    var req = new byte[64];
+                    byte[] cmd = { 0xff, 0x0a, 0x00, 0xfd, 0x04, 0x12, 0xf1, 0x02, 0x05 };
+                    Buffer.BlockCopy(cmd, 0, req, 0, cmd.Length);
+                    HidDeviceSession.SendFeatureReport(handle, req);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        await Task.Delay(50, ct);
+                        var f = HidDeviceSession.GetFeatureReport(handle, 0xff, 64);
+                        if (f != null && f.Length >= 14 && f[0] == 0xff && f[1] == 0x0f && f[3] == 0xfe)
+                        {
+                            int mv = (f[12] << 8) | f[13];
+                            if (mv <= 0)
+                                return new HidDriverOutcome { IsAsleepOrOff = true, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g", Note = "off" };
+                            int pct = MillivoltsToPercent(mv);
+                            return new HidDriverOutcome { Success = true, Capacity = pct, Charging = f[11] == 0x09, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g" };
+                        }
+                    }
+                }
+            }
+        }
+
+        // MediaTek / Razer BlackShark V2 Pro (2023) / HyperSpeed / Kraken V4:
+        // 1) 优先尝试 0xFF14/0x01 或 供应商集合上的 0x02 0x00 0x60 ... 0x21 帧
+        // 2) 若 0x0555 支持 0xFF82 Feature Report 7 或 90B Feature，也做兼容兜底
+        var candidates = device.Channels
+            .Where(c => c.UsagePage >= 0xff00)
+            .OrderByDescending(c => c.UsagePage == 0xff14 && c.Usage == 0x01 ? 3 : c.UsagePage == 0xff82 ? 2 : 1)
+            .ToList();
+
+        foreach (var ch in candidates)
+        {
+            using var handle = HidDeviceSession.OpenReadWrite(ch.Path);
+            if (handle == null) continue;
+
+            // MediaTek Output + Input 轮询
+            if (ch.OutputReportLength >= 16 || ch.UsagePage == 0xff14)
+            {
+                HidDeviceSession.DrainInputReports(handle, Math.Max(64, ch.InputReportLength));
+                var req = BuildMediaTekRequest(0x21, hs.Domain);
+                if (HidDeviceSession.WriteOutputReport(handle, req, 300))
+                {
+                    var deadline = DateTime.UtcNow.AddMilliseconds(900);
+                    while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+                    {
+                        var f = HidDeviceSession.ReadInputReport(handle, Math.Max(64, ch.InputReportLength), 150);
+                        if (f != null && f.Length >= 14 && f[0] == 0x02 && (f[2] & 0xe0) == 0x60 &&
+                            (f[9] == hs.Domain || f[9] == 0x80) && f[10] == 0x21 &&
+                            (f[11] == 0x01 || f[11] == 0x02) && f[12] == 0x01)
+                        {
+                            if (f[13] == 0 || f[13] > 100)
+                                return new HidDriverOutcome { IsAsleepOrOff = true, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g", Note = "headset off" };
+                            return new HidDriverOutcome { Success = true, Capacity = f[13], Charging = hs.Domain == 0x00, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g" };
+                        }
+                    }
+                }
+            }
+        }
+
+        // 若耳机是 0x0555（BlackShark V2 Pro 2023），有些固件使用 OpenRazer 90B Feature（tid 0x3f/0x1f）
+        if (device.ProductId == 0x0555)
+        {
+            foreach (byte tid in new byte[] { 0x1f, 0x3f, 0xff })
+            {
+                foreach (var ch in device.Channels.Where(c => c.FeatureReportLength >= ReportSize || c.UsagePage >= 0xff00))
+                {
+                    var res = await TryReadFeatureChannelAsync(ch, tid, hs.Name, "headset", false, ct);
+                    if (res.Success || res.IsAsleepOrOff) return res;
+                }
+            }
+        }
+
+        return new HidDriverOutcome
+        {
+            Success = false,
+            IsAsleepOrOff = true,
+            DisplayName = hs.Name,
+            Kind = "headset",
+            Vendor = "Razer",
+            Transport = hs.Domain == 0x00 ? "usb" : "2.4g",
+            Note = "headset is off or not answering"
+        };
+    }
+
+    private static byte[] BuildMediaTekRequest(byte command, byte domain)
+    {
+        var r = new byte[64];
+        r[0] = 0x02;
+        r[2] = 0x60;
+        r[6] = 0x04;
+        r[9] = domain;
+        r[10] = command;
+        byte xor = 0;
+        for (int i = 0; i < 62; i++) xor ^= r[i];
+        r[62] = xor;
+        return r;
+    }
+
+    private static int MillivoltsToPercent(int mv)
+    {
+        int[] volts = { 4150, 4000, 3900, 3800, 3700, 3600, 3500, 3320 };
+        int[] pcts = { 100, 85, 70, 55, 35, 20, 8, 0 };
+        if (mv >= volts[0]) return 100;
+        if (mv <= volts[^1]) return 0;
+        for (int i = 0; i < volts.Length - 1; i++)
+        {
+            if (mv >= volts[i + 1])
+            {
+                double t = (double)(mv - volts[i + 1]) / (volts[i] - volts[i + 1]);
+                return (int)Math.Round(pcts[i + 1] + t * (pcts[i] - pcts[i + 1]));
+            }
+        }
+        return 0;
+    }
+}

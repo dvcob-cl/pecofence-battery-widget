@@ -1,0 +1,56 @@
+# 02 - 系统架构、故障隔离设计与实施记录
+
+## 1. 整体数据流与职责边界
+
+```text
+[USB HID / 2.4G Dongles] ──(Win32 hid.dll 共享读写)──┐
+[Bluetooth Classic / XInput] ─(CfgMgr32 / XInput1_4)──┼─> [DeviceCoordinator] ─> [state.json]
+[BLE GATT 0x180F/0x2A19] ────(PecoBleReader.exe)──────┤           │
+[ACPI Host Battery] ─────────(GetSystemPowerStatus)───┘           ▼
+                                                       [LocalHttpServer]
+                                                     http://127.0.0.1:19215
+                                                                  ▲
+                                          pf.http (local.loopback)│
+                                                                  ▼
+                                           [PecoFence WebView2 插件 (api: 2)]
+                                            ├─ core/*      (零依赖核心主体)
+                                            ├─ features/*  (SafeFeatureRegistry 沙箱)
+                                            └─ main.js     (可选 QuickJS 折叠态告警)
+```
+
+---
+
+## 2. 附加模块故障隔离机制（`SafeFeatureRegistry`）
+
+核心设计位于 `plugins/peripheral-battery/core/module-registry.js`：
+
+1. **扩展点契约**：
+   - `getExtraDevices(state)`：由 `host-battery.js` 实现，注入虚拟本机电池卡片。
+   - `transformDevices(devices, state)`：由 `card-personalize.js` 实现，应用隐藏过滤、别名、自定义图标、自定义阈值与拖拽排序。
+   - `decorateCard({ card, head, device, rerender })`：由 `card-personalize.js` 注入 `⋯` 菜单按钮与 HTML5 拖拽事件。
+   - `getHeaderActions(state)`：由 `card-personalize.js` 在有隐藏设备时注入顶部「已隐藏 (n)」恢复入口。
+   - `onDevicesUpdated(payload)`：由 `low-battery-notify.js` 与 `host-battery.js` 响应每轮轮询快照。
+   - `onResize(fence)` / `onThemeChanged(theme)`：由 `responsive-layout.js` 同步密度 class（`.density-compact` / `.density-comfortable`）与 `.theme-light` / `.theme-dark`。
+2. **故障熔断规则**：
+   - 任何模块在 `init()` 抛错立即标记为 `degraded = true`，后续不再调用。
+   - 任何模块在 Hook 调用期间抛错会累加 `errorCount`；当 `errorCount >= 3` 时自动熔断停用，绝不向上抛出未捕获异常影响 `dashboard.js` 渲染循环。
+3. **物理切分验证**：
+   - 将 `features/*.js` 中任意文件移除后，仅 `index.html` 中对应 `<script>` 加载失败（或移除标签），`PecoBatteryFeatures.runTransform` / `collectArray` / `runHook` 自然空转，主体仪表盘保持 100% 正常工作。
+
+---
+
+## 3. 实施中的关键工程问题与解决记录
+
+1. **同一物理复合 USB 设备的多通道拆分覆盖问题（实机发现并修复）**
+   - **现象**：首次 `--once` 实测时，`HidDeviceSession.GroupLogicalDevices` 使用包含 `&0005` / `&ig_00` 的路径做分组键，导致同一设备的 `mi_01`/`mi_02`/`ig_00` 被拆成多个同 `Id` 对象；前一个通道读到真实电量（如 Razer 97%、Flydigi 100%）后，后一个无供应商通道的子对象以同一 `Id` 覆写为 `asleep` / `offline`。
+   - **根因与修复**：改为按 `VendorId:ProductId` 聚合同一外设的全部 HID Collection（并优先选择非 `"Controller (...)"` 修饰的产品名），使驱动一次可见全部接口，彻底消除状态覆写问题。
+2. **.NET 6 直接构建产物与未签名 AppHost `0xC0000142` 问题**
+   - **现象**：在部分 Windows 安全策略下，从项目工作区直接运行未签名的 `.NET 6 apphost` (`PecoBatteryDaemon.exe`) 会返回 `0xC0000142`（DLL 初始化失败），而使用已签名的 Microsoft `dotnet.exe exec PecoBatteryDaemon.dll` 稳定返回 `0`。
+   - **解决**：`scripts/build-daemon.ps1` 产出 `daemon/publish/PecoBatteryDaemon.dll`，`start-daemon.ps1`、`stop-daemon.ps1` 与 `install-autostart.ps1` 统一通过 `dotnet.exe exec PecoBatteryDaemon.dll` 无窗口启动并按命令行精确管理进程。
+3. **PowerShell 5.1 系统代理导致 `127.0.0.1` 探活超时**
+   - **现象**：在本机存在系统代理时，PowerShell 5.1 `Invoke-RestMethod http://127.0.0.1:19215/api/health` 可能经代理绕行而超时。
+   - **解决**：`scripts/start-daemon.ps1` 改用 `[System.Net.HttpWebRequest]` 显式设置 `$req.Proxy = $null`，实现毫秒级回环直连探活。
+3. **PecoFence `api: 2` 严格 CSP 约束**
+   - `index.html` 禁用一切内联脚本、内联 `<style>`、`style="..."` 属性与 `on*=`；动态环形图与曲线图全部通过 `<canvas>` 2D 绘制，主题/密度/状态色全部使用 CSS Class 切换。
+4. **PecoFence URL 静态扫描规则**
+   - `tools/check.py` 扫描插件中全部 URL 字符串并与 `permissions.local.loopback` 比对，同时要求 `README.md` 明确写明 `app` 名称（`PecoBatteryDaemon`）与端口号（`19215`）及传输内容；代码注释中禁止出现未声明的示例 URL（如 `localhost:8080`）。

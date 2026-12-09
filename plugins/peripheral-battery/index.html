@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peripheral Battery</title>
+  <link rel="stylesheet" href="styles/base.css" />
+  <link rel="stylesheet" href="styles/features.css" />
+</head>
+<body class="theme-dark">
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="status-dot" id="daemon-dot"></span>
+        <span class="topbar-title" id="topbar-title">Peripheral Battery</span>
+        <span class="topbar-meta" id="topbar-meta"></span>
+      </div>
+      <div class="topbar-actions" id="topbar-actions">
+        <button type="button" class="icon-btn" id="btn-scan" title="Scan unknown device">+</button>
+        <button type="button" class="icon-btn" id="btn-refresh" title="Refresh">&#8635;</button>
+      </div>
+    </header>
+
+    <main id="main-content" class="main-content">
+      <div id="offline-banner" class="offline-card hidden"></div>
+      <div id="cards-grid" class="cards-grid"></div>
+      <section id="detail-panel" class="detail-panel hidden"></section>
+      <section id="scan-panel" class="scan-panel hidden"></section>
+    </main>
+
+    <div id="modal-backdrop" class="modal-backdrop hidden">
+      <div id="modal-box" class="modal-box"></div>
+    </div>
+  </div>
+
+  <!-- 核心主体模块：零依赖任何附加模块即可完整运行 -->
+  <script src="core/i18n.js"></script>
+  <script src="core/module-registry.js"></script>
+  <script src="core/api-client.js"></script>
+  <script src="core/store.js"></script>
+  <script src="core/charts.js"></script>
+  <script src="core/scan-wizard.js"></script>
+
+  <!-- 独立可切分附加模块：任意删减或故障自动降级，绝不影响核心主体 -->
+  <script src="features/responsive-layout.js"></script>
+  <script src="features/host-battery.js"></script>
+  <script src="features/card-personalize.js"></script>
+  <script src="features/low-battery-notify.js"></script>
+
+  <!-- 主控启动入口 -->
+  <script src="core/dashboard.js"></script>
+</body>
+</html>

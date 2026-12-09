@@ -1,0 +1,254 @@
+# <pecofence.type>streamable</pecofence.type>
+# PecoFence 外设电量实时监控脚本围栏（对接本地 PecoBatteryDaemon 127.0.0.1:19215）
+# 无需额外测试实例，可直接通过 PecoFence「用自己的脚本」挂载到当前主桌面实时运行。
+
+import json
+import os
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+
+BASE_URL = "http://127.0.0.1:19215"
+POLL_SECONDS = 5
+NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+KIND_ICONS = {
+    "mouse": "🖱️",
+    "keyboard": "⌨️",
+    "headset": "🎧",
+    "controller": "🎮",
+    "host": "💻",
+    "other": "🔋",
+}
+
+state_lock = threading.Lock()
+wake_event = threading.Event()
+show_asleep = True
+selected_id = None
+force_refresh_flag = False
+last_rendered = None
+
+
+def http_json(method, path):
+    req = urllib.request.Request(BASE_URL + path, method=method)
+    if method == "POST":
+        req.data = b"{}"
+        req.add_header("Content-Type", "application/json")
+    with NO_PROXY_OPENER.open(req, timeout=3.0) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw else {}
+
+
+def battery_bar(percent, width=10):
+    if percent is None:
+        return "░" * width
+    p = max(0, min(100, int(percent)))
+    filled = round((p / 100.0) * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+def status_color(dev):
+    st = dev.get("status")
+    if st in ("asleep", "offline"):
+        return "gray"
+    if st == "charging" or dev.get("charging"):
+        return "blue"
+    cap = dev.get("capacity")
+    if cap is None:
+        return "gray"
+    if cap <= 20:
+        return "red"
+    if cap <= 49:
+        return "orange"
+    return "green"
+
+
+def format_eta(minutes):
+    if not isinstance(minutes, (int, float)) or minutes <= 0:
+        return "采样积累中"
+    minutes = int(minutes)
+    h, m = divmod(minutes, 60)
+    if h > 0:
+        return f"{h}小时{m}分" if m else f"{h}小时"
+    return f"{m}分钟"
+
+
+def format_age(sec):
+    if not isinstance(sec, (int, float)) or sec < 5:
+        return "刚刚"
+    sec = int(sec)
+    if sec < 60:
+        return f"{sec}秒前"
+    if sec < 3600:
+        return f"{sec // 60}分钟前"
+    return f"{sec // 3600}小时前"
+
+
+def safe_tip(text):
+    return text.replace("|", "/").replace('"', "'").replace("\n", " ")
+
+
+def build_lines(data, detail_id, include_asleep):
+    lines = []
+    devices = data.get("devices") or []
+    host_bat = data.get("hostBattery")
+
+    if detail_id:
+        target = next((d for d in devices if d.get("id") == detail_id), None)
+        if not target:
+            return build_lines(data, None, include_asleep)
+
+        icon = KIND_ICONS.get(target.get("kind"), "🔋")
+        cap = target.get("capacity")
+        cap_str = f"{cap}%" if isinstance(cap, int) else "--"
+        lines.append(f"← 返回设备列表 | action=back icon=↩️ color=blue")
+        lines.append("---")
+        lines.append(f"{target.get('name')} ({cap_str}) | icon={icon} color={status_color(target)}")
+
+        st_map = {"online": "在线", "charging": "充电中 ⚡", "asleep": "休眠或已关机", "offline": "已断开"}
+        st_label = st_map.get(target.get("status"), target.get("status") or "")
+        lines.append(f"状态: {st_label}  ·  通道: {(target.get('transport') or '').upper()} ({target.get('driver')}) | color=gray")
+        lines.append(f"电量条: {battery_bar(cap, 14)} {cap_str} | color={status_color(target)}")
+
+        try:
+            hist = http_json("GET", f"/api/devices/{urllib.parse.quote(detail_id, safe='')}/history?range=24h")
+        except Exception:
+            hist = {}
+
+        pts = hist.get("points") or []
+        drain = hist.get("drainPerHour") or target.get("drainRatePerHour")
+        eta = hist.get("etaMinutes") or target.get("estimatedMinutesLeft")
+        last_chg = hist.get("lastChargedAt") or target.get("lastChargedAt")
+
+        drain_str = f"{drain}% / 小时" if isinstance(drain, (int, float)) else "采样积累中"
+        last_chg_str = datetime.fromtimestamp(last_chg / 1000.0).strftime("%m-%d %H:%M") if last_chg else "暂无记录"
+
+        lines.append(f"耗电速率: {drain_str} | icon=📉")
+        lines.append(f"预计续航: {format_eta(eta)} | icon=⏳")
+        lines.append(f"上次充满: {last_chg_str} | icon=⚡")
+        lines.append(f"24h 采样点: {len(pts)} 个  ·  读数: {format_age(target.get('readingAgeSec'))} | color=gray")
+        lines.append("---")
+        lines.append("立即重扫硬件 | action=refresh icon=🔄 color=blue")
+        return lines
+
+    online_count = sum(1 for d in devices if d.get("status") in ("online", "charging"))
+    asleep_count = len(devices) - online_count
+    now_str = datetime.now().strftime("%H:%M:%S")
+    lines.append(f"在线 {online_count} 台 · 共 {len(devices)} 台 ({now_str}) | icon=🔋 color=blue")
+    lines.append("---")
+
+    visible = [d for d in devices if include_asleep or d.get("status") in ("online", "charging")]
+    if not visible:
+        lines.append("当前暂无在线外设（可展开休眠设备或点击刷新） | color=gray")
+
+    for d in visible:
+        icon = KIND_ICONS.get(d.get("kind"), "🔋")
+        name = d.get("name") or d.get("id")
+        st = d.get("status")
+        cap = d.get("capacity")
+        color = status_color(d)
+        did = d.get("id")
+
+        if st == "charging" or d.get("charging"):
+            val_txt = f"⚡ {cap}%" if isinstance(cap, int) else "⚡ 充电中"
+            bar = battery_bar(cap, 8)
+            row = f"{name}  {bar}  {val_txt}"
+        elif st == "online" and isinstance(cap, int):
+            bar = battery_bar(cap, 8)
+            row = f"{name}  {bar}  {cap}%"
+        else:
+            last_str = f" (上次 {cap}%)" if isinstance(cap, int) else ""
+            row = f"{name}  休眠/关机{last_str}"
+
+        tip = safe_tip(
+            f"点击查看24h详情 | 厂商: {d.get('vendor') or '-'} | 驱动: {d.get('driver')} | 更新: {format_age(d.get('readingAgeSec'))}"
+        )
+        lines.append(f'{row} | icon={icon} color={color} action=detail:{did} tooltip="{tip}"')
+
+    if isinstance(host_bat, dict) and isinstance(host_bat.get("capacity"), int):
+        hcap = host_bat["capacity"]
+        hchg = "⚡" if host_bat.get("charging") else ""
+        lines.append(f"本机电池  {battery_bar(hcap, 8)}  {hchg}{hcap}% | icon=💻 color={status_color(host_bat)}")
+
+    lines.append("---")
+    toggle_txt = f"隐藏休眠设备 ({asleep_count})" if include_asleep else f"显示休眠设备 ({asleep_count})"
+    if asleep_count > 0:
+        lines.append(f"{toggle_txt} | action=toggle_asleep icon=👁️ color=gray")
+    lines.append("立即刷新电量 | action=refresh icon=🔄 color=blue")
+    return lines
+
+
+def stdin_listener():
+    global show_asleep, selected_id, force_refresh_flag
+    for raw in sys.stdin:
+        act = raw.strip()
+        if not act:
+            continue
+        with state_lock:
+            if act == "refresh":
+                force_refresh_flag = True
+            elif act == "toggle_asleep":
+                show_asleep = not show_asleep
+            elif act == "back":
+                selected_id = None
+            elif act.startswith("detail:"):
+                selected_id = act[len("detail:"):]
+        wake_event.set()
+
+
+def emit_screen(lines):
+    global last_rendered
+    payload = "\n".join(lines)
+    if payload == last_rendered:
+        return
+    last_rendered = payload
+    sys.stdout.write("~~~\n")
+    sys.stdout.write(payload + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    global force_refresh_flag
+    # 仅在流式常驻时启动 stdin 监听线程
+    t = threading.Thread(target=stdin_listener, daemon=True)
+    t.start()
+
+    once_mode = "--once" in sys.argv
+    while True:
+        with state_lock:
+            do_force = force_refresh_flag
+            force_refresh_flag = False
+            cur_detail = selected_id
+            cur_asleep = show_asleep
+
+        try:
+            if do_force:
+                data = http_json("POST", "/api/devices/refresh")
+            else:
+                data = http_json("GET", "/api/devices")
+            lines = build_lines(data, cur_detail, cur_asleep)
+        except Exception as exc:
+            lines = [
+                "本地采集服务未运行 (127.0.0.1:19215) | icon=⚠️ color=red",
+                "请先运行 scripts/start-daemon.ps1 启动守护服务 | color=gray",
+                f"原因: {safe_tip(str(exc))} | color=gray",
+                "---",
+                "重新连接 | action=refresh icon=🔄 color=blue",
+            ]
+
+        emit_screen(lines)
+        if once_mode:
+            break
+
+        wake_event.clear()
+        wake_event.wait(timeout=POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()

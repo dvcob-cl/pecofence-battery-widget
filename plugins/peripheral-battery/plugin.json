@@ -1,0 +1,98 @@
+{
+  "id": "peripheral-battery",
+  "version": "1.0.0",
+  "api": 2,
+  "layer": "web",
+  "name": {
+    "en": "Peripheral Battery",
+    "zh-CN": "外设电量监控"
+  },
+  "description": {
+    "en": "Real-time battery dashboard for wireless mice, keyboards, headsets, and controllers with charge rings, 24h/7d charts, and low-battery alerts.",
+    "zh-CN": "桌面实时监控无线外设电量（鼠标、键盘、耳机、手柄），支持彩色电量环、24h/7天历史曲线、续航估算与低电量提醒。"
+  },
+  "author": "Dvcob",
+  "minPecoFence": "0.5.0",
+  "permissions": {
+    "local": {
+      "loopback": [
+        {
+          "port": 19215,
+          "app": "PecoBatteryDaemon"
+        }
+      ]
+    },
+    "notify": true,
+    "background": true
+  },
+  "settings": [
+    {
+      "key": "pollSeconds",
+      "type": "number",
+      "label": {
+        "en": "Refresh interval (seconds)",
+        "zh-CN": "刷新间隔（秒）"
+      },
+      "default": 15
+    },
+    {
+      "key": "lowThreshold",
+      "type": "number",
+      "label": {
+        "en": "Global low-battery alert (%)",
+        "zh-CN": "全局低电量阈值（%）"
+      },
+      "default": 20
+    },
+    {
+      "key": "enableNotify",
+      "type": "switch",
+      "label": {
+        "en": "Enable low-battery notifications",
+        "zh-CN": "启用低电量桌面提醒"
+      },
+      "default": true
+    },
+    {
+      "key": "notifySound",
+      "type": "switch",
+      "label": {
+        "en": "Play notification sound",
+        "zh-CN": "低电量提醒提示音"
+      },
+      "default": false
+    },
+    {
+      "key": "enablePersonalize",
+      "type": "switch",
+      "label": {
+        "en": "Enable card customization & drag reorder",
+        "zh-CN": "启用卡片自定义与拖拽排序"
+      },
+      "default": true
+    },
+    {
+      "key": "density",
+      "type": "choice",
+      "label": {
+        "en": "Card density",
+        "zh-CN": "卡片布局密度"
+      },
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": { "en": "Auto", "zh-CN": "自动适应" } },
+        { "value": "compact", "label": { "en": "Compact", "zh-CN": "紧凑" } },
+        { "value": "comfortable", "label": { "en": "Comfortable", "zh-CN": "标准" } }
+      ]
+    },
+    {
+      "key": "showHostBattery",
+      "type": "switch",
+      "label": {
+        "en": "Show PC / laptop battery (hidden on desktop PCs)",
+        "zh-CN": "显示本机电池（台式机自动隐藏）"
+      },
+      "default": true
+    }
+  ]
+}
