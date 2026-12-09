@@ -660,8 +660,8 @@ function buildGridView() {
 
   if (!state.daemonOnline) {
     rows.push({ separator: true });
-    rows.push({ text: txt("daemonOffline"), color: "red", bold: true, icon: "⚠" });
-    rows.push({ text: txt("daemonHint"), size: "small", color: "gray" });
+    rows.push({ id: "refresh", text: txt("daemonOffline"), color: "red", bold: true, icon: "⚠" });
+    rows.push({ id: "refresh", text: txt("daemonHint"), size: "small", color: "gray" });
   } else if (devices.length === 0) {
     rows.push({ separator: true });
     rows.push({ text: txt("noDevices"), color: "gray", icon: "🔍" });
@@ -939,7 +939,8 @@ function pollScanStatus() {
 }
 
 function startScanFlow() {
-  pf.http.post(DAEMON_BASE + "/api/scan/start", { body: "{}" }).then(function () {
+  pf.http.post(DAEMON_BASE + "/api/scan/start", { body: "{}" }).then(function (resp) {
+    if (!resp || resp.status !== 200) return;
     state.scanState = { active: true, done: false, remainingSec: 30, probedDevices: 0, candidates: [] };
     if (state.scanTimerId) pf.cancel(state.scanTimerId);
     state.scanTimerId = pf.every(2, pollScanStatus);
@@ -1047,7 +1048,7 @@ function resetPollTimer() {
     pf.cancel(state.pollTimerId);
     state.pollTimerId = null;
   }
-  const sec = Math.max(5, Math.min(300, Number((pf.settings || {}).pollSeconds) || 15));
+  const sec = Math.max(15, Math.min(300, Number((pf.settings || {}).pollSeconds) || 60));
   state.pollTimerId = pf.every(sec, function () {
     fetchDevices(false);
   });
