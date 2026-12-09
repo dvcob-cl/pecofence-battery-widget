@@ -57,6 +57,8 @@ def status_color(dev):
     st = dev.get("status")
     if st in ("asleep", "offline"):
         return "gray"
+    if st == "unsupported":
+        return "yellow"
     if st == "charging" or dev.get("charging"):
         return "blue"
     cap = dev.get("capacity")
@@ -111,10 +113,28 @@ def build_lines(data, detail_id, include_asleep):
         lines.append("---")
         lines.append(f"{target.get('name')} ({cap_str}) | icon={icon} color={status_color(target)}")
 
-        st_map = {"online": "在线", "charging": "充电中 ⚡", "asleep": "休眠或已关机", "offline": "已断开"}
+        st_map = {
+            "online": "在线",
+            "charging": "充电中 ⚡",
+            "asleep": "休眠或已关机",
+            "unsupported": "已接入 · 未开放电量",
+            "offline": "已断开",
+        }
         st_label = st_map.get(target.get("status"), target.get("status") or "")
         lines.append(f"状态: {st_label}  ·  通道: {(target.get('transport') or '').upper()} ({target.get('driver')}) | color=gray")
-        lines.append(f"电量条: {battery_bar(cap, 14)} {cap_str} | color={status_color(target)}")
+        if target.get("status") == "unsupported":
+            diag = target.get("diagnostic") or target.get("note") or "当前 2.4G 接收器未开放主机电量查询，可尝试切换蓝牙模式或 30s 扫描校准"
+            lines.append(f"诊断: {safe_tip(diag)} | icon=💡 color=yellow")
+            try:
+                scan_st = http_json("GET", "/api/scan/status")
+                if scan_st.get("active"):
+                    rem = scan_st.get("remainingSec", 0)
+                    cands = len(scan_st.get("candidates") or [])
+                    lines.append(f"30s 扫描进行中: 剩余 {rem} 秒 · 已捕获 {cands} 个候选字段 | icon=🔍 color=blue")
+            except Exception:
+                pass
+        else:
+            lines.append(f"电量条: {battery_bar(cap, 14)} {cap_str} | color={status_color(target)}")
 
         try:
             hist = http_json("GET", f"/api/devices/{urllib.parse.quote(detail_id, safe='')}/history?range=24h")
@@ -134,16 +154,23 @@ def build_lines(data, detail_id, include_asleep):
         lines.append(f"上次充满: {last_chg_str} | icon=⚡")
         lines.append(f"24h 采样点: {len(pts)} 个  ·  读数: {format_age(target.get('readingAgeSec'))} | color=gray")
         lines.append("---")
+        if target.get("status") == "unsupported":
+            lines.append("开始 30 秒扫描探测 | action=scan icon=🔍 color=blue")
         lines.append("立即重扫硬件 | action=refresh icon=🔄 color=blue")
         return lines
 
     online_count = sum(1 for d in devices if d.get("status") in ("online", "charging"))
-    asleep_count = len(devices) - online_count
+    unsupported_count = sum(1 for d in devices if d.get("status") == "unsupported")
+    asleep_count = sum(1 for d in devices if d.get("status") in ("asleep", "offline"))
     now_str = datetime.now().strftime("%H:%M:%S")
-    lines.append(f"在线 {online_count} 台 · 共 {len(devices)} 台 ({now_str}) | icon=🔋 color=blue")
+    head_parts = [f"在线 {online_count} 台"]
+    if unsupported_count > 0:
+        head_parts.append(f"未开放 {unsupported_count} 台")
+    head_parts.append(f"共 {len(devices)} 台 ({now_str})")
+    lines.append(f"{' · '.join(head_parts)} | icon=🔋 color=blue")
     lines.append("---")
 
-    visible = [d for d in devices if include_asleep or d.get("status") in ("online", "charging")]
+    visible = [d for d in devices if include_asleep or d.get("status") in ("online", "charging", "unsupported")]
     if not visible:
         lines.append("当前暂无在线外设（可展开休眠设备或点击刷新） | color=gray")
 
@@ -162,12 +189,15 @@ def build_lines(data, detail_id, include_asleep):
         elif st == "online" and isinstance(cap, int):
             bar = battery_bar(cap, 8)
             row = f"{name}  {bar}  {cap}%"
+        elif st == "unsupported":
+            row = f"{name}  已接入 · 未开放电量"
         else:
             last_str = f" (上次 {cap}%)" if isinstance(cap, int) else ""
             row = f"{name}  休眠/关机{last_str}"
 
+        diag_hint = d.get("diagnostic") or d.get("note") or ""
         tip = safe_tip(
-            f"点击查看24h详情 | 厂商: {d.get('vendor') or '-'} | 驱动: {d.get('driver')} | 更新: {format_age(d.get('readingAgeSec'))}"
+            f"点击查看详情 | 厂商: {d.get('vendor') or '-'} | 驱动: {d.get('driver')} | {diag_hint or ('更新: ' + format_age(d.get('readingAgeSec')))}"
         )
         lines.append(f'{row} | icon={icon} color={color} action=detail:{did} tooltip="{tip}"')
 
@@ -193,6 +223,11 @@ def stdin_listener():
         with state_lock:
             if act == "refresh":
                 force_refresh_flag = True
+            elif act == "scan":
+                try:
+                    http_json("POST", "/api/scan/start")
+                except Exception:
+                    pass
             elif act == "toggle_asleep":
                 show_asleep = not show_asleep
             elif act == "back":

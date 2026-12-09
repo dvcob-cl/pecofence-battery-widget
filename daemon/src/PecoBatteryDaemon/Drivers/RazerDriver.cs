@@ -122,9 +122,17 @@ public sealed class RazerDriver : IHidBatteryDriver
 
     private readonly Dictionary<string, string> _workingChannelPath = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool Matches(HidLogicalDevice device) =>
-        device.VendorId == RazerVid &&
-        (FeatureDevices.ContainsKey(device.ProductId) || HeadsetDevices.ContainsKey(device.ProductId));
+    public bool Matches(HidLogicalDevice device)
+    {
+        if (device.VendorId != RazerVid) return false;
+        if (FeatureDevices.ContainsKey(device.ProductId) || HeadsetDevices.ContainsKey(device.ProductId))
+            return true;
+        // 通用兜底：任何未收录 PID 的雷蛇设备，只要暴露标准控制通道也纳入多策略链探测
+        return device.Channels.Any(c =>
+            c.FeatureReportLength >= ReportSize ||
+            c.UsagePage == 0xff14 ||
+            (c.UsagePage == 0xff00 && c.OutputReportLength >= 64 && c.InputReportLength >= 64));
+    }
 
     public static byte[] BuildFeatureRequest(byte transactionId, byte commandId)
     {
@@ -151,9 +159,66 @@ public sealed class RazerDriver : IHidBatteryDriver
         if (HeadsetDevices.TryGetValue(device.ProductId, out var hs))
             return await ReadHeadsetAsync(device, hs, ct);
 
-        if (!FeatureDevices.TryGetValue(device.ProductId, out var spec))
-            return new HidDriverOutcome { Success = false, Note = "unsupported razer pid" };
+        if (FeatureDevices.TryGetValue(device.ProductId, out var spec))
+            return await ReadFeatureDeviceAsync(device, spec.Tid, spec.Name, spec.Kind, spec.Wired, ct);
 
+        // 未收录 PID 的 Razer 通用通道策略链探测：
+        // 1) 若存在 90B Feature 通道，先探测标准 Razer Feature 协议 (常见 tid 0x1f / 0x3f / 0xff)
+        if (device.Channels.Any(c => c.FeatureReportLength >= ReportSize))
+        {
+            string fallbackName = string.IsNullOrWhiteSpace(device.Product) ? $"Razer {device.ProductId:X4}" : device.Product;
+            string fallbackKind = InferRazerKind(device);
+            foreach (byte tid in new byte[] { 0x1f, 0x3f, 0xff })
+            {
+                var r = await ReadFeatureDeviceAsync(device, tid, fallbackName, fallbackKind, false, ct);
+                if (r.Success || r.IsConfirmedOff) return r;
+            }
+        }
+
+        // 2) 若存在 0xFF14/0x01，尝试 MediaTek 耳机协议
+        if (device.Channels.Any(c => c.UsagePage == 0xff14))
+        {
+            string hsName = string.IsNullOrWhiteSpace(device.Product) ? $"Razer Headset {device.ProductId:X4}" : device.Product;
+            var r = await ReadHeadsetAsync(device, (hsName, 0x80, HeadsetProtocol.MediaTek), ct);
+            if (r.Success || r.IsConfirmedOff) return r;
+        }
+
+        // 3) 若存在 0xFF00 64B 通道，尝试 BlackShark PA/PI 协议
+        if (device.Channels.Any(c => c.UsagePage == 0xff00 && c.OutputReportLength >= 64 && c.InputReportLength >= 64))
+        {
+            string hsName = string.IsNullOrWhiteSpace(device.Product) ? $"Razer Headset {device.ProductId:X4}" : device.Product;
+            var r = await ReadBlackSharkPaAsync(device, hsName, ct);
+            if (r.Success || r.IsConfirmedOff) return r;
+        }
+
+        return new HidDriverOutcome
+        {
+            Success = false,
+            IsAsleepOrOff = true,
+            IsConfirmedOff = false,
+            DisplayName = string.IsNullOrWhiteSpace(device.Product) ? $"Razer {device.ProductId:X4}" : device.Product,
+            Kind = InferRazerKind(device),
+            Vendor = "Razer",
+            Transport = "2.4g",
+            Note = "razer generic probe no answer"
+        };
+    }
+
+    private static string InferRazerKind(HidLogicalDevice device)
+    {
+        var n = (device.Product ?? "").ToLowerInvariant();
+        if (n.Contains("blackshark") || n.Contains("kraken") || n.Contains("barracuda") || n.Contains("headset") || n.Contains("nari"))
+            return "headset";
+        if (n.Contains("blackwidow") || n.Contains("deathstalker") || n.Contains("keyboard") || n.Contains("huntsman"))
+            return "keyboard";
+        if (device.Channels.Any(c => c.UsagePage == 0x01 && c.Usage == 0x06) && !device.Channels.Any(c => c.UsagePage == 0x01 && c.Usage == 0x02))
+            return "keyboard";
+        return "mouse";
+    }
+
+    private async Task<HidDriverOutcome> ReadFeatureDeviceAsync(
+        HidLogicalDevice device, byte tid, string name, string kind, bool wired, CancellationToken ct)
+    {
         var channels = OrderChannels(device);
         HidDriverOutcome? bestFailure = null;
         int bestWeight = 0;
@@ -161,13 +226,13 @@ public sealed class RazerDriver : IHidBatteryDriver
         foreach (var ch in channels)
         {
             if (ct.IsCancellationRequested) break;
-            var outcome = await TryReadFeatureChannelAsync(ch, spec.Tid, spec.Name, spec.Kind, spec.Wired, ct);
+            var outcome = await TryReadFeatureChannelAsync(ch, tid, name, kind, wired, ct);
             if (outcome.Success)
             {
                 _workingChannelPath[device.Id] = ch.Path;
                 return outcome;
             }
-            if (outcome.IsAsleepOrOff)
+            if (outcome.IsConfirmedOff)
             {
                 _workingChannelPath[device.Id] = ch.Path;
                 return outcome;
@@ -180,10 +245,11 @@ public sealed class RazerDriver : IHidBatteryDriver
         return bestFailure ?? new HidDriverOutcome
         {
             Success = false,
-            DisplayName = spec.Name,
-            Kind = spec.Kind,
+            IsConfirmedOff = false,
+            DisplayName = name,
+            Kind = kind,
             Vendor = "Razer",
-            Transport = spec.Wired ? "usb" : "2.4g",
+            Transport = wired ? "usb" : "2.4g",
             Note = "no command channel"
         };
     }
@@ -215,6 +281,7 @@ public sealed class RazerDriver : IHidBatteryDriver
             {
                 Success = false,
                 IsAsleepOrOff = true,
+                IsConfirmedOff = true,
                 DisplayName = name,
                 Kind = kind,
                 Vendor = "Razer",
@@ -232,6 +299,7 @@ public sealed class RazerDriver : IHidBatteryDriver
             {
                 Success = false,
                 IsAsleepOrOff = true,
+                IsConfirmedOff = true,
                 DisplayName = name,
                 Kind = kind,
                 Vendor = "Razer",
@@ -312,7 +380,7 @@ public sealed class RazerDriver : IHidBatteryDriver
                         {
                             int mv = (f[12] << 8) | f[13];
                             if (mv <= 0)
-                                return new HidDriverOutcome { IsAsleepOrOff = true, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g", Note = "off" };
+                                return new HidDriverOutcome { IsAsleepOrOff = true, IsConfirmedOff = true, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g", Note = "off" };
                             int pct = MillivoltsToPercent(mv);
                             return new HidDriverOutcome { Success = true, Capacity = pct, Charging = f[11] == 0x09, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g" };
                         }
@@ -349,7 +417,7 @@ public sealed class RazerDriver : IHidBatteryDriver
                             (f[11] == 0x01 || f[11] == 0x02) && f[12] == 0x01)
                         {
                             if (f[13] == 0 || f[13] > 100)
-                                return new HidDriverOutcome { IsAsleepOrOff = true, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g", Note = "headset off" };
+                                return new HidDriverOutcome { IsAsleepOrOff = true, IsConfirmedOff = true, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g", Note = "headset off" };
                             return new HidDriverOutcome { Success = true, Capacity = f[13], Charging = hs.Domain == 0x00, DisplayName = hs.Name, Kind = "headset", Vendor = "Razer", Transport = "2.4g" };
                         }
                     }
@@ -361,6 +429,7 @@ public sealed class RazerDriver : IHidBatteryDriver
         {
             Success = false,
             IsAsleepOrOff = true,
+            IsConfirmedOff = false,
             DisplayName = hs.Name,
             Kind = "headset",
             Vendor = "Razer",
@@ -491,6 +560,7 @@ public sealed class RazerDriver : IHidBatteryDriver
                         {
                             Success = false,
                             IsAsleepOrOff = true,
+                            IsConfirmedOff = true,
                             DisplayName = name,
                             Kind = "headset",
                             Vendor = "Razer",
@@ -520,6 +590,7 @@ public sealed class RazerDriver : IHidBatteryDriver
                         {
                             Success = false,
                             IsAsleepOrOff = true,
+                            IsConfirmedOff = true,
                             DisplayName = name,
                             Kind = "headset",
                             Vendor = "Razer",
@@ -567,6 +638,7 @@ public sealed class RazerDriver : IHidBatteryDriver
         {
             Success = false,
             IsAsleepOrOff = true,
+            IsConfirmedOff = false,
             DisplayName = name,
             Kind = "headset",
             Vendor = "Razer",

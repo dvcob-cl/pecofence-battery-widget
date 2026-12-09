@@ -54,3 +54,6 @@
    - `index.html` 禁用一切内联脚本、内联 `<style>`、`style="..."` 属性与 `on*=`；动态环形图与曲线图全部通过 `<canvas>` 2D 绘制，主题/密度/状态色全部使用 CSS Class 切换。
 4. **PecoFence URL 静态扫描规则**
    - `tools/check.py` 扫描插件中全部 URL 字符串并与 `permissions.local.loopback` 比对，同时要求 `README.md` 明确写明 `app` 名称（`PecoBatteryDaemon`）与端口号（`19215`）及传输内容；代码注释中禁止出现未声明的示例 URL（如 `localhost:8080`）。
+5. **通用多协议策略链与四态状态机（v1.1.0 新增）**
+   - `HidDriverManager` 支持同一设备按候选驱动顺序探测并缓存命中驱动；未匹配白名单的无线键鼠通过 `IsLikelyWirelessPeripheral` 兜底发现。
+   - `DeviceCoordinator.ResolveEffectiveStatus` 严格区分 `IsConfirmedOff` 与「协议无应答」，避免未曾上报过电量的设备伪装成 `asleep`，统一归口为 `unsupported`（已接入 · 未开放电量），并对已读出过的鼠键提供 120s 小憩宽限期（`NapGraceMs`）。

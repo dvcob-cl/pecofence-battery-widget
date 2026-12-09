@@ -185,6 +185,10 @@ html, body {
   opacity: 0.72;
 }
 
+.device-card.is-unsupported {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
 .card-head {
   display: flex;
   align-items: center;
@@ -255,6 +259,11 @@ html, body {
 .card-status-text.status-low {
   color: var(--low);
   font-weight: 600;
+}
+
+.card-status-text.status-unsupported {
+  color: var(--warn);
+  font-weight: 500;
 }
 
 .card-eta {

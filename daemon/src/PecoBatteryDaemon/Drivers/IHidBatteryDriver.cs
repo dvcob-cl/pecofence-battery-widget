@@ -7,6 +7,7 @@ public sealed class HidDriverOutcome
 {
     public bool Success { get; init; }
     public bool IsAsleepOrOff { get; init; }
+    public bool IsConfirmedOff { get; init; }
     public int? Capacity { get; init; }
     public bool? Charging { get; init; }
     public string? DisplayName { get; init; }

@@ -10,7 +10,8 @@ public sealed class BatteryReading
     public string Driver { get; init; } = string.Empty;
     public int? Capacity { get; init; }
     public bool? Charging { get; init; }
-    public string Status { get; init; } = "online"; // online | charging | asleep | offline
+    public bool IsConfirmedOff { get; init; }
+    public string Status { get; init; } = "online"; // online | charging | asleep | unsupported | offline
     public string? Note { get; init; }
 }
 

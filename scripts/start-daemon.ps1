@@ -1,4 +1,4 @@
-param(
+﻿param(
     [int]$Port = 19215,
     [int]$Interval = 15
 )
@@ -40,13 +40,37 @@ if ($existing -and $existing.ok) {
 
 $dotnet = (Get-Command dotnet).Source
 Write-Host "Starting PecoBatteryDaemon (headless via dotnet exec, port $Port, interval ${Interval}s)..." -ForegroundColor Cyan
-$proc = Start-Process -FilePath $dotnet -ArgumentList @("exec", "`"$dll`"", "--port", "$Port", "--interval", "$Interval") -WindowStyle Hidden -PassThru
+
+$daemonPid = $null
+$proc = $null
+try {
+    # 使用 Win32_Process 创建独立后台进程，避免在子 Shell/自动化任务结束时被作业对象连带终止
+    $startup = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+    $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = "`"$dotnet`" exec `"$dll`" --port $Port --interval $Interval"
+        ProcessStartupInformation = $startup
+    }
+    if ($res.ReturnValue -eq 0 -and $res.ProcessId) {
+        $daemonPid = [int]$res.ProcessId
+    }
+} catch {
+    $daemonPid = $null
+}
+
+if (-not $daemonPid) {
+    $proc = Start-Process -FilePath $dotnet -ArgumentList @("exec", "`"$dll`"", "--port", "$Port", "--interval", "$Interval") -WindowStyle Hidden -PassThru
+    $daemonPid = $proc.Id
+}
 
 $ready = $false
 for ($i = 0; $i -lt 25; $i++) {
     Start-Sleep -Milliseconds 300
-    if ($proc.HasExited) {
+    if ($proc -and $proc.HasExited) {
         throw "PecoBatteryDaemon exited unexpectedly with code $($proc.ExitCode)"
+    }
+    $alive = Get-Process -Id $daemonPid -ErrorAction SilentlyContinue
+    if (-not $alive) {
+        throw "PecoBatteryDaemon (PID $daemonPid) exited unexpectedly"
     }
     $h = Test-LocalHealth -TargetPort $Port
     if ($h -and $h.ok) {
@@ -56,7 +80,7 @@ for ($i = 0; $i -lt 25; $i++) {
 }
 
 if ($ready) {
-    Write-Host "PecoBatteryDaemon is online (PID $($proc.Id)) at http://127.0.0.1:$Port/api/devices" -ForegroundColor Green
+    Write-Host "PecoBatteryDaemon is online (PID $daemonPid) at http://127.0.0.1:$Port/api/devices" -ForegroundColor Green
 } else {
-    throw "PecoBatteryDaemon started (PID $($proc.Id)) but did not respond on http://127.0.0.1:$Port/api/health"
+    throw "PecoBatteryDaemon started (PID $daemonPid) but did not respond on http://127.0.0.1:$Port/api/health"
 }

@@ -87,11 +87,25 @@ public sealed class DeviceCoordinator
                     }
 
                     _state.Devices.TryGetValue(r.Id, out var prev);
+                    bool prevEverReported = prev != null && (prev.HasEverReported || prev.Capacity.HasValue || (hist != null && hist.Count > 0));
+                    bool nowOnline = r.Status is "online" or "charging";
+                    bool hasEverReported = prevEverReported || nowOnline;
+
+                    long lastSeen = nowOnline ? now : (prev?.LastSeenAt ?? now);
+                    string effectiveStatus = ResolveEffectiveStatus(r.Status, r.IsConfirmedOff, hasEverReported, r.Kind, lastSeen, now);
+
                     int? effectiveCap = r.Capacity ?? prev?.Capacity;
                     bool? effectiveChg = r.Charging ?? prev?.Charging;
-                    long lastSeen = (r.Status == "online" || r.Status == "charging") ? now : (prev?.LastSeenAt ?? now);
+                    var safeHist = hist ?? new List<HistoryPoint>();
+                    var (drain, eta, lastCharged) = HistoryEstimator.Estimate(safeHist, effectiveCap, effectiveChg ?? false);
 
-                    var (drain, eta, lastCharged) = HistoryEstimator.Estimate(hist, effectiveCap, r.Charging ?? false);
+                    string? diagnostic = null;
+                    if (effectiveStatus == "unsupported")
+                    {
+                        diagnostic = string.IsNullOrWhiteSpace(r.Note)
+                            ? "已检测到设备，但当前通道未响应已知电量协议；建议确认是否支持蓝牙模式或运行 30 秒扫描校准"
+                            : $"{r.Note}（若该设备暂未在当前模式下开放电量上报，可切换蓝牙模式或使用 30 秒扫描校准）";
+                    }
 
                     _state.Devices[r.Id] = new DeviceSnapshot
                     {
@@ -103,25 +117,39 @@ public sealed class DeviceCoordinator
                         Driver = r.Driver,
                         Capacity = effectiveCap,
                         Charging = effectiveChg,
-                        Status = r.Status,
+                        Status = effectiveStatus,
+                        HasEverReported = hasEverReported,
                         LastSeenAt = lastSeen,
                         ReadingAgeSec = Math.Max(0, (int)((now - lastSeen) / 1000)),
                         DrainRatePerHour = drain,
                         EstimatedMinutesLeft = eta,
                         LastChargedAt = lastCharged,
-                        Sparkline = HistoryEstimator.BuildSparkline(hist),
-                        Note = r.Note
+                        Sparkline = HistoryEstimator.BuildSparkline(safeHist),
+                        Note = r.Note,
+                        Diagnostic = diagnostic
                     };
                 }
 
-                // 未在本次枚举到的历史设备标记为 offline
+                // 未在本次枚举到的历史设备：从未成功汇报过电量的 unsupported 直接清理，其余标 offline
+                var toRemove = new List<string>();
                 foreach (var (id, dev) in _state.Devices)
                 {
                     if (!seenIds.Contains(id))
                     {
-                        dev.Status = "offline";
-                        dev.ReadingAgeSec = Math.Max(0, (int)((now - dev.LastSeenAt) / 1000));
+                        if (!dev.HasEverReported && dev.Status == "unsupported")
+                        {
+                            toRemove.Add(id);
+                        }
+                        else
+                        {
+                            dev.Status = "offline";
+                            dev.ReadingAgeSec = Math.Max(0, (int)((now - dev.LastSeenAt) / 1000));
+                        }
                     }
+                }
+                foreach (var id in toRemove)
+                {
+                    _state.Devices.Remove(id);
                 }
 
                 _hostBattery = hostBat;
@@ -149,11 +177,37 @@ public sealed class DeviceCoordinator
         }
     }
 
+    public static string ResolveEffectiveStatus(
+        string rawStatus, bool isConfirmedOff, bool hasEverReported, string kind, long lastOnlineAtMs, long nowMs)
+    {
+        if (rawStatus is "online" or "charging") return rawStatus;
+        if (rawStatus == "unsupported") return "unsupported";
+
+        const long NapGraceMs = 120_000L;
+        bool isHeadset = string.Equals(kind, "headset", StringComparison.OrdinalIgnoreCase);
+
+        if (isConfirmedOff)
+        {
+            if (!isHeadset && hasEverReported && (nowMs - lastOnlineAtMs) < NapGraceMs)
+                return "online";
+            return "asleep";
+        }
+
+        // 未确认关机（纯无应答/协议不匹配）：从未成功上报过电量的设备不伪装为休眠，而是标记为 unsupported
+        if (!hasEverReported)
+            return "unsupported";
+
+        if (!isHeadset && (nowMs - lastOnlineAtMs) < NapGraceMs)
+            return "online";
+
+        return "asleep";
+    }
+
     private DevicesResponse GetSnapshotUnsafe() => new()
     {
         UpdatedAt = _updatedAtMs,
         Devices = _state.Devices.Values
-            .OrderByDescending(d => d.Status is "online" or "charging" ? 2 : d.Status == "asleep" ? 1 : 0)
+            .OrderByDescending(d => d.Status is "online" or "charging" ? 3 : d.Status == "asleep" ? 2 : d.Status == "unsupported" ? 1 : 0)
             .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .ToList(),
         HostBattery = _hostBattery

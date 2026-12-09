@@ -42,7 +42,10 @@ public sealed class DeviceSnapshot
     public bool? Charging { get; set; }
 
     [JsonPropertyName("status")]
-    public string Status { get; set; } = "offline"; // online | charging | asleep | offline
+    public string Status { get; set; } = "offline"; // online | charging | asleep | unsupported | offline
+
+    [JsonPropertyName("hasEverReported")]
+    public bool HasEverReported { get; set; }
 
     [JsonPropertyName("lastSeenAt")]
     public long LastSeenAt { get; set; }
@@ -64,6 +67,9 @@ public sealed class DeviceSnapshot
 
     [JsonPropertyName("note")]
     public string? Note { get; set; }
+
+    [JsonPropertyName("diagnostic")]
+    public string? Diagnostic { get; set; }
 }
 
 public sealed class HostBatterySnapshot

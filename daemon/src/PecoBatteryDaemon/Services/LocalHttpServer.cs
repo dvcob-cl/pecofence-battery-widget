@@ -69,7 +69,7 @@ public sealed class LocalHttpServer
                 await WriteJsonAsync(res, 200, new
                 {
                     ok = true,
-                    version = "1.0.1",
+                    version = "1.1.0",
                     port = _port,
                     uptimeSec = (int)(DateTime.UtcNow - _startedAtUtc).TotalSeconds,
                     providers = new[] { "bluetooth-classic-xinput", "ble-gatt", "hid-drivers", "host-battery" }

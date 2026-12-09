@@ -1,5 +1,7 @@
 using PecoBatteryDaemon.Drivers;
 using PecoBatteryDaemon.Models;
+using PecoBatteryDaemon.Native;
+using PecoBatteryDaemon.Providers;
 using PecoBatteryDaemon.Services;
 
 int passed = 0;
@@ -95,6 +97,77 @@ Assert(v.Capacity == 100 && !v.Charging, "Logitech Voltage 4190mV -> 100%");
 // 6. GenericCalibratedDriver 量程映射
 Assert(GenericCalibratedDriver.MapRawToPercent(128, 0, 255) == 50, "Generic scale 128/255 -> 50%");
 Assert(GenericCalibratedDriver.MapRawToPercent(40, 0, 80) == 50, "Generic custom scale 40/80 -> 50%");
+
+// 7. DeviceCoordinator 四态状态机 (online | charging | asleep | unsupported | offline)
+long nowMs = 1_700_000_200_000L;
+Assert(DeviceCoordinator.ResolveEffectiveStatus("asleep", isConfirmedOff: false, hasEverReported: false, "keyboard", nowMs, nowMs) == "unsupported",
+    "Never-reported unconfirmed timeout maps to unsupported");
+Assert(DeviceCoordinator.ResolveEffectiveStatus("asleep", isConfirmedOff: true, hasEverReported: false, "headset", nowMs, nowMs) == "asleep",
+    "Confirmed off maps to asleep even on first poll");
+Assert(DeviceCoordinator.ResolveEffectiveStatus("asleep", isConfirmedOff: true, hasEverReported: true, "mouse", nowMs - 30_000L, nowMs) == "online",
+    "Mouse within 120s nap grace stays online");
+Assert(DeviceCoordinator.ResolveEffectiveStatus("asleep", isConfirmedOff: true, hasEverReported: true, "mouse", nowMs - 180_000L, nowMs) == "asleep",
+    "Mouse past 120s nap grace transitions to asleep");
+Assert(DeviceCoordinator.ResolveEffectiveStatus("asleep", isConfirmedOff: true, hasEverReported: true, "headset", nowMs - 10_000L, nowMs) == "asleep",
+    "Headset confirmed off does not use nap grace");
+
+// 8. HidDriverManager 无线外设通用识别与噪音排除
+var evoKbd = new HidLogicalDevice
+{
+    Id = "hid:36b0:3002",
+    VendorId = 0x36b0,
+    ProductId = 0x3002,
+    Product = "EVO80 2.4G",
+    Manufacturer = "RDMCTMZT",
+    Channels = new()
+    {
+        new HidChannelInfo { UsagePage = 0x0001, Usage = 0x0006, InputReportLength = 9 },
+        new HidChannelInfo { UsagePage = 0xff60, Usage = 0x0061, InputReportLength = 33, OutputReportLength = 33 },
+        new HidChannelInfo { UsagePage = 0xff00, Usage = 0x0001, InputReportLength = 64, OutputReportLength = 64 }
+    }
+};
+Assert(HidDriverManager.InferDeviceKind(evoKbd) == "keyboard" && HidDriverManager.IsLikelyWirelessPeripheral(evoKbd),
+    "EVO80 2.4G identified as wireless keyboard");
+
+var auraLed = new HidLogicalDevice
+{
+    Id = "hid:0b05:19af",
+    VendorId = 0x0b05,
+    ProductId = 0x19af,
+    Product = "AURA LED Controller",
+    Manufacturer = "AsusTek Computer Inc.",
+    Channels = new() { new HidChannelInfo { UsagePage = 0xff72, Usage = 0x00a1, InputReportLength = 65, OutputReportLength = 65 } }
+};
+Assert(!HidDriverManager.IsLikelyWirelessPeripheral(auraLed), "AURA LED Controller excluded from wireless peripherals");
+
+var soundbar = new HidLogicalDevice
+{
+    Id = "hid:35bb:b001",
+    VendorId = 0x35bb,
+    ProductId = 0xb001,
+    Product = "HECATE G1500 BAR",
+    Manufacturer = "Jieli Technology",
+    Channels = new() { new HidChannelInfo { UsagePage = 0x000c, Usage = 0x0001, InputReportLength = 2 } }
+};
+Assert(!HidDriverManager.IsLikelyWirelessPeripheral(soundbar), "HECATE G1500 BAR soundbar excluded");
+
+// 9. UniversalChipsetDriver 通用芯片协议帧解析
+var akko = UniversalChipsetDriver.ParseAkkoTelinkReply(new byte[] { 0x04, 0, 0, 0x1a, 0, 0, 0, 0, 82, 0x01 });
+Assert(akko.Matched && !akko.Offline && akko.Capacity == 82 && akko.Charging, "Universal Akko/Telink parses 82% charging");
+
+var compxReq = UniversalChipsetDriver.BuildCompxKbFrame(0x4a, 0x01);
+Assert(compxReq.Length == 20 && compxReq[0] == 0x13 && compxReq[19] == ((0x13 + 0x4a + 0x01) & 0xff), "Universal Compx 20B checksum matches");
+var compxRep = UniversalChipsetDriver.ParseCompxKbReply(new byte[] { 0x13, 0x4a, 0x01, 0x00, 0x02, 74, 0x10, 0x00 });
+Assert(compxRep.Matched && compxRep.Capacity == 74 && compxRep.Charging, "Universal Compx 20B parses 74% charging");
+
+var sonix = UniversalChipsetDriver.ParseSonix2001Reply(new byte[] { 0x20, 0x01, 0x00, 65 });
+Assert(sonix.Matched && !sonix.Offline && sonix.Capacity == 65, "Universal SONiX 20 01 parses 65%");
+
+var viaBat = UniversalChipsetDriver.ParseViaCustomBatteryReply(new byte[] { 0x08, 0x00, 0x07, 0x4c });
+Assert(viaBat.Matched && !viaBat.Offline && viaBat.Capacity == 76, "Universal VIA 08 00 07 parses 76%");
+
+var yjx = UniversalChipsetDriver.ParseYjxReply(new byte[] { 0xaa, 0x30, 0, 0, 0, 0, 0, 0, 88, 0x01 });
+Assert(yjx.Matched && !yjx.Offline && yjx.Capacity == 88 && yjx.Charging, "Universal YJX parses 88% charging");
 
 Console.WriteLine($"SUMMARY: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

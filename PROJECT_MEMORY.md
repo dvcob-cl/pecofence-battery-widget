@@ -26,6 +26,7 @@
 | **BLE GATT 实现** | Windows 内置 `csc.exe` + `WinMetadata/*.winmd` 动态编译轻量只读读取器 `PecoBleReader.exe` | 与 `battery-hub` 同款零 NuGet 依赖策略，避免离线或无 Windows SDK 包环境编译失败。 |
 | **插件侧故障隔离** | `SafeFeatureRegistry`（`core/module-registry.js`） | 核心 `core/*.js` 不硬编码引用 `features/*.js`，所有扩展点通过 Hook 调度并包裹 `try/catch`（单模块连续报错 3 次自动熔断），满足附加能力独立切分需求。 |
 | **严格 CSP 合规** | 纯 `<canvas>` 2D 绘制 + 语义化 CSS Class | PecoFence `api: 2` 禁止一切内联 `style="..."` 和 `<style>`；使用 `<canvas>` 绘制电量环与曲线彻底消除内联样式依赖。 |
+| **未知/未收录无线外设与四态状态机** | `online \| charging \| asleep \| unsupported \| offline` 四态模型 + `UniversalChipsetDriver` 跨品牌芯片方案族 | 避免把「从未上报过电量/协议未开放」的无线外设误判为 `asleep` 或静默丢弃；对已读出过的键鼠增加 120 秒小憩宽限期。 |
 
 ---
 
@@ -42,7 +43,7 @@ e:\AI\AI_Work\PeccoFenceMod\
 ├── daemon\                                 # .NET 6 本地采集守护服务源码与测试
 │   ├── PecoBatteryDaemon.sln
 │   ├── src\PecoBatteryDaemon\              # Native / Providers / Drivers / Services / Models
-│   └── tests\PecoBatteryDaemon.Tests\      # 20 项核心逻辑单元测试
+│   └── tests\PecoBatteryDaemon.Tests\      # 34 项核心逻辑单元测试
 ├── plugins\peripheral-battery\             # PecoFence 官方标准 Web 插件目录
 │   ├── plugin.json                         # api: 2, layer: web, local.loopback:19215
 │   ├── index.html                          # 零内联脚本/样式主页
