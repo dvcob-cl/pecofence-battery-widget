@@ -54,6 +54,32 @@ fakeReply[0] = 0x02; fakeReply[6] = 0x07; fakeReply[7] = 0x80; fakeReply[9] = 12
 var parsedRazer = RazerDriver.ParseFeatureReply(fakeReply, 0x80);
 Assert(parsedRazer != null && parsedRazer[1] == 128, "Razer parse reply extracts args");
 
+// 3b. Razer BlackShark V2 Pro (2023) 0x0555 PA/PI 协议构帧与解析
+var bsRemote = RazerDriver.BuildBlackSharkPaRemote(true);
+Assert(bsRemote.Length == 64 && bsRemote[0] == 0x02 && bsRemote[5] == 0x50 && bsRemote[6] == 0x41 && bsRemote[9] == 0x02 && bsRemote[10] == 0xE1 && bsRemote[11] == 0x01,
+    "BlackShark PA remote-on frame layout");
+var bsQuery = RazerDriver.BuildBlackSharkPaQuery(0x21);
+Assert(bsQuery.Length == 64 && bsQuery[0] == 0x02 && bsQuery[2] == 0x08 && bsQuery[7] == 0x08 && bsQuery[9] == 0x03 && bsQuery[10] == 0x21,
+    "BlackShark PA battery query layout");
+var bsBatReply = new byte[64];
+bsBatReply[0] = 0x02; bsBatReply[1] = 0x0e;
+bsBatReply[2] = 0x50; bsBatReply[3] = 0x49; bsBatReply[4] = 0x08; bsBatReply[10] = 0x04; bsBatReply[12] = 0x21; bsBatReply[13] = 0x01; bsBatReply[14] = 0x01; bsBatReply[15] = 0x26;
+Assert(RazerDriver.ParseBlackSharkPaReply(bsBatReply, 0x21) == 38, "BlackShark PI single battery frame -> 38%");
+
+// 串联两个 PI 子帧：前置遥测帧(len=13: 10+3) + 充电应答帧(0x2a=0x02)
+var bsChained = new byte[64];
+bsChained[0] = 0x02; bsChained[1] = 0x1b;
+bsChained[2] = 0x50; bsChained[3] = 0x49; bsChained[4] = 0x01; bsChained[10] = 0x03; bsChained[12] = 0x11;
+bsChained[15] = 0x50; bsChained[16] = 0x49; bsChained[17] = 0x08; bsChained[23] = 0x04; bsChained[25] = 0x2a; bsChained[26] = 0x01; bsChained[27] = 0x01; bsChained[28] = 0x02;
+Assert(RazerDriver.ParseBlackSharkPaReply(bsChained, 0x2a) == 2, "BlackShark PI chained charging frame -> 2");
+
+var bsAckOk = new byte[64];
+bsAckOk[0] = 0x02; bsAckOk[1] = 0x0d;
+bsAckOk[2] = 0x50; bsAckOk[3] = 0x49; bsAckOk[4] = 0x01; bsAckOk[10] = 0x03; bsAckOk[12] = 0x0E; bsAckOk[13] = 0x80; bsAckOk[14] = 0x00;
+Assert(RazerDriver.ParseBlackSharkPaRemoteAck(bsAckOk) == true, "BlackShark PI remote ack ok -> true");
+bsAckOk[14] = 0x01;
+Assert(RazerDriver.ParseBlackSharkPaRemoteAck(bsAckOk) == false, "BlackShark PI remote ack err -> false");
+
 // 4. FlydigiDriver 帧解析
 var flyFrame = new byte[16];
 flyFrame[0] = 0x5a; flyFrame[1] = 0xa5; flyFrame[2] = 0x01; flyFrame[11] = 0x17; // charging(1), level 7*10=70 on 0x2502

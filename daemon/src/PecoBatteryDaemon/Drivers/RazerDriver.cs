@@ -98,19 +98,26 @@ public sealed class RazerDriver : IHidBatteryDriver
         [0x02d5] = (0x9f, "Razer BlackWidow V4 TKL Wireless", "keyboard", false),
     };
 
-    // MediaTek / BlackShark 耳机 PID 表（涵盖 BlackShark V2 Pro 2023 0x0555, V2 HyperSpeed 0x0565, Barracuda X Chroma 0x0574 等）
-    private static readonly Dictionary<int, (string Name, byte Domain, bool IsAvnera)> HeadsetDevices = new()
+    private enum HeadsetProtocol
     {
-        [0x0555] = ("Razer BlackShark V2 Pro (2023)", 0x80, false),
-        [0x0565] = ("Razer BlackShark V2 HyperSpeed", 0x80, false),
-        [0x056c] = ("Razer Kraken V4", 0x80, false),
-        [0x056e] = ("Razer BlackShark V2 HyperSpeed (Cable)", 0x00, false),
-        [0x056b] = ("Razer Kraken V4 (Cable)", 0x00, false),
-        [0x0567] = ("Razer Kraken V4 Pro (Cable)", 0x00, false),
-        [0x0574] = ("Razer Barracuda X Chroma", 0x80, false),
-        [0x0528] = ("Razer BlackShark V2 Pro (2020)", 0x80, true),
-        [0x051c] = ("Razer Nari", 0x80, true),
-        [0x0536] = ("Razer Barracuda X (2021)", 0x80, true),
+        MediaTek,
+        Avnera,
+        BlackSharkPa
+    }
+
+    // MediaTek / BlackShark / Avnera 耳机 PID 表（涵盖 BlackShark V2 Pro 2023 0x0555 PA/PI 协议、V2 HyperSpeed 0x0565 等）
+    private static readonly Dictionary<int, (string Name, byte Domain, HeadsetProtocol Protocol)> HeadsetDevices = new()
+    {
+        [0x0555] = ("Razer BlackShark V2 Pro (2023)", 0x80, HeadsetProtocol.BlackSharkPa),
+        [0x0565] = ("Razer BlackShark V2 HyperSpeed", 0x80, HeadsetProtocol.MediaTek),
+        [0x056c] = ("Razer Kraken V4", 0x80, HeadsetProtocol.MediaTek),
+        [0x056e] = ("Razer BlackShark V2 HyperSpeed (Cable)", 0x00, HeadsetProtocol.MediaTek),
+        [0x056b] = ("Razer Kraken V4 (Cable)", 0x00, HeadsetProtocol.MediaTek),
+        [0x0567] = ("Razer Kraken V4 Pro (Cable)", 0x00, HeadsetProtocol.MediaTek),
+        [0x0574] = ("Razer Barracuda X Chroma", 0x80, HeadsetProtocol.MediaTek),
+        [0x0528] = ("Razer BlackShark V2 Pro (2020)", 0x80, HeadsetProtocol.Avnera),
+        [0x051c] = ("Razer Nari", 0x80, HeadsetProtocol.Avnera),
+        [0x0536] = ("Razer Barracuda X (2021)", 0x80, HeadsetProtocol.Avnera),
     };
 
     private readonly Dictionary<string, string> _workingChannelPath = new(StringComparer.OrdinalIgnoreCase);
@@ -279,9 +286,12 @@ public sealed class RazerDriver : IHidBatteryDriver
     }
 
     private static async Task<HidDriverOutcome> ReadHeadsetAsync(
-        HidLogicalDevice device, (string Name, byte Domain, bool IsAvnera) hs, CancellationToken ct)
+        HidLogicalDevice device, (string Name, byte Domain, HeadsetProtocol Protocol) hs, CancellationToken ct)
     {
-        if (hs.IsAvnera)
+        if (hs.Protocol == HeadsetProtocol.BlackSharkPa)
+            return await ReadBlackSharkPaAsync(device, hs.Name, ct);
+
+        if (hs.Protocol == HeadsetProtocol.Avnera)
         {
             var avneraCh = device.Channels.FirstOrDefault(c => c.UsagePage == 0xff00 && c.Usage == 0x01)
                            ?? device.Channels.FirstOrDefault(c => c.UsagePage >= 0xff00);
@@ -311,9 +321,8 @@ public sealed class RazerDriver : IHidBatteryDriver
             }
         }
 
-        // MediaTek / Razer BlackShark V2 Pro (2023) / HyperSpeed / Kraken V4:
-        // 1) 优先尝试 0xFF14/0x01 或 供应商集合上的 0x02 0x00 0x60 ... 0x21 帧
-        // 2) 若 0x0555 支持 0xFF82 Feature Report 7 或 90B Feature，也做兼容兜底
+        // MediaTek / BlackShark V2 HyperSpeed / Kraken V4:
+        // 优先尝试 0xFF14/0x01 或 供应商集合上的 0x02 0x00 0x60 ... 0x21 帧
         var candidates = device.Channels
             .Where(c => c.UsagePage >= 0xff00)
             .OrderByDescending(c => c.UsagePage == 0xff14 && c.Usage == 0x01 ? 3 : c.UsagePage == 0xff82 ? 2 : 1)
@@ -348,19 +357,6 @@ public sealed class RazerDriver : IHidBatteryDriver
             }
         }
 
-        // 若耳机是 0x0555（BlackShark V2 Pro 2023），有些固件使用 OpenRazer 90B Feature（tid 0x3f/0x1f）
-        if (device.ProductId == 0x0555)
-        {
-            foreach (byte tid in new byte[] { 0x1f, 0x3f, 0xff })
-            {
-                foreach (var ch in device.Channels.Where(c => c.FeatureReportLength >= ReportSize || c.UsagePage >= 0xff00))
-                {
-                    var res = await TryReadFeatureChannelAsync(ch, tid, hs.Name, "headset", false, ct);
-                    if (res.Success || res.IsAsleepOrOff) return res;
-                }
-            }
-        }
-
         return new HidDriverOutcome
         {
             Success = false,
@@ -369,6 +365,212 @@ public sealed class RazerDriver : IHidBatteryDriver
             Kind = "headset",
             Vendor = "Razer",
             Transport = hs.Domain == 0x00 ? "usb" : "2.4g",
+            Note = "headset is off or not answering"
+        };
+    }
+
+    public static byte[] BuildBlackSharkPaRemote(bool enable)
+    {
+        var r = new byte[64];
+        r[0] = 0x02;
+        r[1] = 0x80;
+        r[2] = 0x07;
+        r[5] = 0x50; // 'P'
+        r[6] = 0x41; // 'A'
+        r[7] = 0x0E;
+        r[9] = 0x02;
+        r[10] = 0xE1;
+        r[11] = (byte)(enable ? 1 : 0);
+        return r;
+    }
+
+    public static byte[] BuildBlackSharkPaQuery(byte cmdId)
+    {
+        var r = new byte[64];
+        r[0] = 0x02;
+        r[1] = 0x80;
+        r[2] = 0x08;
+        r[5] = 0x50; // 'P'
+        r[6] = 0x41; // 'A'
+        r[7] = 0x08;
+        r[9] = 0x03;
+        r[10] = cmdId;
+        r[11] = 0x00;
+        r[12] = 0x00;
+        return r;
+    }
+
+    public static byte? ParseBlackSharkPaReply(byte[]? report, byte cmdId)
+    {
+        if (report == null || report.Length < 16 || report[0] != 0x02) return null;
+        int end = Math.Min(2 + report[1], report.Length);
+        int pos = 2;
+        while (pos + 10 <= end)
+        {
+            if (report[pos] != 0x50 || report[pos + 1] != 0x49) break;
+            int payloadLen = report[pos + 8] | (report[pos + 9] << 8);
+            int frameEnd = pos + 10 + payloadLen;
+            if (payloadLen < 0 || frameEnd > end) break;
+            if (frameEnd - pos >= 14 &&
+                report[pos + 2] == 0x08 &&
+                report[pos + 10] == cmdId &&
+                report[pos + 11] == 0x01 &&
+                report[pos + 12] >= 1 &&
+                pos + 13 + report[pos + 12] <= frameEnd)
+            {
+                return report[pos + 13];
+            }
+            pos = frameEnd;
+        }
+        return null;
+    }
+
+    public static bool? ParseBlackSharkPaRemoteAck(byte[]? report)
+    {
+        if (report == null || report.Length < 15 || report[0] != 0x02) return null;
+        int end = Math.Min(2 + report[1], report.Length);
+        int pos = 2;
+        while (pos + 10 <= end)
+        {
+            if (report[pos] != 0x50 || report[pos + 1] != 0x49) break;
+            int payloadLen = report[pos + 8] | (report[pos + 9] << 8);
+            int frameEnd = pos + 10 + payloadLen;
+            if (payloadLen < 0 || frameEnd > end) break;
+            if (frameEnd - pos >= 13 &&
+                report[pos + 10] == 0x0E &&
+                (report[pos + 11] & 0x80) != 0)
+            {
+                return report[pos + 12] == 0x00;
+            }
+            pos = frameEnd;
+        }
+        return null;
+    }
+
+    private static async Task<HidDriverOutcome> ReadBlackSharkPaAsync(
+        HidLogicalDevice device, string name, CancellationToken ct)
+    {
+        var channels = device.Channels
+            .Where(c => c.UsagePage == 0xff00 && c.OutputReportLength >= 64 && c.InputReportLength >= 64)
+            .ToList();
+        if (channels.Count == 0)
+        {
+            channels = device.Channels
+                .Where(c => c.UsagePage >= 0xff00 && c.OutputReportLength >= 64)
+                .ToList();
+        }
+
+        foreach (var ch in channels)
+        {
+            using var handle = HidDeviceSession.OpenReadWrite(ch.Path);
+            if (handle == null) continue;
+
+            int inLen = Math.Max(64, ch.InputReportLength);
+            HidDeviceSession.DrainInputReports(handle, inLen);
+
+            try
+            {
+                for (int attempt = 0; attempt < 2 && !ct.IsCancellationRequested; attempt++)
+                {
+                    if (!HidDeviceSession.WriteOutputReport(handle, BuildBlackSharkPaRemote(true), 300))
+                        continue;
+
+                    await Task.Delay(45, ct);
+                    bool? remoteOk = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var ackFrame = HidDeviceSession.ReadInputReport(handle, inLen, 90);
+                        if (ackFrame == null) break;
+                        remoteOk = ParseBlackSharkPaRemoteAck(ackFrame);
+                        if (remoteOk.HasValue) break;
+                    }
+
+                    if (remoteOk == false && attempt > 0)
+                    {
+                        return new HidDriverOutcome
+                        {
+                            Success = false,
+                            IsAsleepOrOff = true,
+                            DisplayName = name,
+                            Kind = "headset",
+                            Vendor = "Razer",
+                            Transport = "2.4g",
+                            Note = "headset is off"
+                        };
+                    }
+
+                    if (!HidDeviceSession.WriteOutputReport(handle, BuildBlackSharkPaQuery(0x21), 300))
+                        continue;
+
+                    byte? cap = null;
+                    var capDeadline = DateTime.UtcNow.AddMilliseconds(800);
+                    while (DateTime.UtcNow < capDeadline && !ct.IsCancellationRequested)
+                    {
+                        var f = HidDeviceSession.ReadInputReport(handle, inLen, 160);
+                        if (f == null) continue;
+                        cap = ParseBlackSharkPaReply(f, 0x21);
+                        if (cap.HasValue) break;
+                    }
+
+                    if (!cap.HasValue) continue;
+
+                    if (cap.Value == 0 || cap.Value > 100)
+                    {
+                        return new HidDriverOutcome
+                        {
+                            Success = false,
+                            IsAsleepOrOff = true,
+                            DisplayName = name,
+                            Kind = "headset",
+                            Vendor = "Razer",
+                            Transport = "2.4g",
+                            Note = "headset is off or asleep"
+                        };
+                    }
+
+                    bool charging = false;
+                    if (HidDeviceSession.WriteOutputReport(handle, BuildBlackSharkPaQuery(0x2a), 300))
+                    {
+                        var chgDeadline = DateTime.UtcNow.AddMilliseconds(600);
+                        while (DateTime.UtcNow < chgDeadline && !ct.IsCancellationRequested)
+                        {
+                            var f = HidDeviceSession.ReadInputReport(handle, inLen, 160);
+                            if (f == null) continue;
+                            var chgVal = ParseBlackSharkPaReply(f, 0x2a);
+                            if (chgVal.HasValue)
+                            {
+                                charging = chgVal.Value != 0;
+                                break;
+                            }
+                        }
+                    }
+
+                    return new HidDriverOutcome
+                    {
+                        Success = true,
+                        Capacity = cap.Value,
+                        Charging = charging,
+                        DisplayName = name,
+                        Kind = "headset",
+                        Vendor = "Razer",
+                        Transport = "2.4g"
+                    };
+                }
+            }
+            finally
+            {
+                HidDeviceSession.WriteOutputReport(handle, BuildBlackSharkPaRemote(false), 200);
+            }
+        }
+
+        return new HidDriverOutcome
+        {
+            Success = false,
+            IsAsleepOrOff = true,
+            DisplayName = name,
+            Kind = "headset",
+            Vendor = "Razer",
+            Transport = "2.4g",
             Note = "headset is off or not answering"
         };
     }

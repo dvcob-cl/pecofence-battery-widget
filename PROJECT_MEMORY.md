@@ -42,7 +42,7 @@ e:\AI\AI_Work\PeccoFenceMod\
 ├── daemon\                                 # .NET 6 本地采集守护服务源码与测试
 │   ├── PecoBatteryDaemon.sln
 │   ├── src\PecoBatteryDaemon\              # Native / Providers / Drivers / Services / Models
-│   └── tests\PecoBatteryDaemon.Tests\      # 14 项核心逻辑单元测试
+│   └── tests\PecoBatteryDaemon.Tests\      # 20 项核心逻辑单元测试
 ├── plugins\peripheral-battery\             # PecoFence 官方标准 Web 插件目录
 │   ├── plugin.json                         # api: 2, layer: web, local.loopback:19215
 │   ├── index.html                          # 零内联脚本/样式主页

@@ -21,7 +21,7 @@
 |---|---|
 | `BluetoothClassicProvider` | Windows PnP `DEVPKEY_Bluetooth_Battery`（`{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2`）、蓝牙耳机 HFP System 节点关联、XInput 1.4 无线手柄（`XInputGetBatteryInformation`）。 |
 | `BleGattProvider` | 通过 `PecoBleReader.exe` 调用 WinRT `BluetoothLEDevice` 只读查询 GATT Battery Service (`0x180F`) / Battery Level Characteristic (`0x2A19`)。 |
-| `RazerDriver` | ① OpenRazer 90 字节 Feature Report（`0x00`, Class `0x07`, Cmd `0x80`/`0x84`, Byte 88 XOR 校验，`STATUS_TIMEOUT=0x04` 判休眠）；② Razer BlackShark / Kraken / Barracuda 系列 MediaTek `0xFF14`/`0xFF00` 64 字节帧与 Avnera 特征交换。 |
+| `RazerDriver` | ① OpenRazer 90 字节 Feature Report（`0x00`, Class `0x07`, Cmd `0x80`/`0x84`, Byte 88 XOR 校验，`STATUS_TIMEOUT=0x04` 判休眠）；② Razer BlackShark V2 Pro 2023 (`0x0555`) `0xFF00` 通道 Report ID `0x02` 64 字节 `"PA"`/`"PI"` 控制协议（`0xE1` 远程模式握手 + `0x21` 电量 + `0x2a` 充电）；③ Razer BlackShark V2 HyperSpeed / Kraken V4 MediaTek `0xFF14` 帧与 Avnera 特征交换。 |
 | `FlydigiDriver` | VID `0x37D7`（Apex 4/5/6、Vader 4/5 Pro 等），通过 `0xFFA0/0x0001` 发送 `5A A5 01 02 03` / `5A A5 01 02 00` 查询帧解析 `r[11]` 状态半字节与电量步进。 |
 | `LogitechHidppDriver` | VID `0x046D` HID++ 2.0 Long Report (`0x11`)，支持 `0x1004` Unified Battery、`0x1000` Battery Status、`0x1001` Voltage 锂电放电曲线，自动遍历直连 `0xFF` 与接收器 Slot `1..6`。 |
 | `ControllersDriver` | PlayStation DualSense / DualShock 4（含蓝牙校准激活 `0x05`）、Nintendo Switch Pro / Joy-Con（Subcommand `0x02`）、8BitDo D-input / Ultimate 2 2.4G、Steam Controller。 |
@@ -38,7 +38,7 @@
 |---|---|---|---|---|
 | `1532:00B3` | Razer HyperPolling Wireless Dongle | `razer` | **97% (`online`, 未充电)** | 与 Razer 鼠标真实电量一致 |
 | `37D7:2502` | Flydigi APEX 6 | `flydigi` | **100% (`online`, 未充电)** | `0xFFA0/0x0001` 精准读取 |
-| `1532:0555` | Razer BlackShark V2 Pro 2.4 | `razer` | **`asleep`** | 耳机未开机时稳定识别为休眠态 |
+| `1532:0555` | Razer BlackShark V2 Pro (2023) | `razer` | **`online`（已实测真实电量与充电状态，v1.0.1 修复）** | 通过 `0xFF00` `"PA"`/`"PI"` 协议读取 |
 | `37D7:6001` | Flydigi CD2 | `flydigi` | **`asleep`** | 辅助接收器/未唤醒态 |
 | `36B0:3002` | EVO80 2.4G（机械键盘接收器） | `未知设备扫描器` | 列入扫描候选对象 | `0xFF00/1` 与 `0xFF60/97` 通道可供 30s 向导校准 |
 | `35BB:B001` | HECATE G1500 BAR | 已排除 | 不误报 | 为桌面条形音箱，无内置电池 |
