@@ -7,11 +7,25 @@ public sealed class FlydigiDriver : IHidBatteryDriver
 {
     public string DriverId => "flydigi";
     private const int FlydigiVid = 0x37d7;
-    private static readonly HashSet<int> KnownPids = new() { 0x2401, 0x2501, 0x2502, 0x6001 };
+    private static readonly HashSet<int> KnownPids = new() { 0x2401, 0x2501, 0x2502 };
 
     public bool Matches(HidLogicalDevice device) =>
         device.VendorId == FlydigiVid &&
-        (KnownPids.Contains(device.ProductId) || device.Channels.Any(c => c.UsagePage == 0xffa0));
+        (KnownPids.Contains(device.ProductId) ||
+         (HasGamepadOrControllerInterface(device) && device.Channels.Any(c => c.UsagePage == 0xffa0)));
+
+    private static bool HasGamepadOrControllerInterface(HidLogicalDevice d)
+    {
+        var text = (d.Product + " " + d.Manufacturer).ToLowerInvariant();
+        if (text.Contains("dock") || text.Contains("cd2") || text.Contains("charger") || text.Contains("cradle"))
+            return false;
+        if (d.Channels.Any(c => c.UsagePage == 0x01 && (c.Usage == 0x04 || c.Usage == 0x05)))
+            return true;
+        if (d.Channels.Any(c => c.Path.Contains("&ig_", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        return text.Contains("apex") || text.Contains("vader") || text.Contains("direwolf") ||
+               text.Contains("controller") || text.Contains("gamepad");
+    }
 
     public Task<HidDriverOutcome> ReadBatteryAsync(HidLogicalDevice device, CancellationToken ct)
     {

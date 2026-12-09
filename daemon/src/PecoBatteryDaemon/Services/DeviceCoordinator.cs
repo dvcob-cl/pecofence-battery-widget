@@ -23,8 +23,10 @@ public sealed class DeviceCoordinator
     private readonly string _stateFile;
     private readonly BluetoothClassicProvider _btProvider = new();
     private readonly BleGattProvider _bleProvider;
+    private readonly WindowsHidBatteryProvider _winHidBatteryProvider = new();
     private readonly HidDriverManager _hidManager = new();
     private readonly UnknownDeviceScanner _scanner;
+    private readonly HidActivityMonitor? _activityMonitor;
 
     private readonly object _lock = new();
     private PersistedState _state = new();
@@ -34,12 +36,13 @@ public sealed class DeviceCoordinator
 
     public UnknownDeviceScanner Scanner => _scanner;
 
-    public DeviceCoordinator(string dataDir)
+    public DeviceCoordinator(string dataDir, HidActivityMonitor? activityMonitor = null)
     {
         _dataDir = dataDir;
         _stateFile = Path.Combine(dataDir, "state.json");
         _bleProvider = new BleGattProvider(dataDir);
         _scanner = new UnknownDeviceScanner(_hidManager);
+        _activityMonitor = activityMonitor;
         LoadState();
     }
 
@@ -58,13 +61,20 @@ public sealed class DeviceCoordinator
 
             var btTask = _btProvider.PollAsync(ct);
             var bleTask = _bleProvider.PollAsync(ct);
+            var winHidBattTask = _winHidBatteryProvider.PollAsync(ct);
             var hidTask = _hidManager.PollAsync(profiles, ct);
-            await Task.WhenAll(btTask, bleTask, hidTask);
+            await Task.WhenAll(btTask, bleTask, winHidBattTask, hidTask);
 
-            var allReadings = new List<BatteryReading>();
-            allReadings.AddRange(btTask.Result);
-            allReadings.AddRange(bleTask.Result);
-            allReadings.AddRange(hidTask.Result);
+            var byId = new Dictionary<string, BatteryReading>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in hidTask.Result) byId[r.Id] = r;
+            foreach (var r in winHidBattTask.Result)
+            {
+                if (!byId.TryGetValue(r.Id, out var existing) || existing.Status == "unsupported" || !existing.Capacity.HasValue)
+                    byId[r.Id] = r;
+            }
+            foreach (var r in btTask.Result) byId[r.Id] = r;
+            foreach (var r in bleTask.Result) byId[r.Id] = r;
+            var allReadings = byId.Values.ToList();
 
             var hostBat = HostBatteryProvider.Read();
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -94,6 +104,12 @@ public sealed class DeviceCoordinator
                     long lastSeen = nowOnline ? now : (prev?.LastSeenAt ?? now);
                     string effectiveStatus = ResolveEffectiveStatus(r.Status, r.IsConfirmedOff, hasEverReported, r.Kind, lastSeen, now);
 
+                    long? liveAct = _activityMonitor?.GetLastActivityMs(r.Id);
+                    long? lastActivityAt = (liveAct.HasValue && prev?.LastActivityAt.HasValue == true)
+                        ? Math.Max(liveAct.Value, prev.LastActivityAt.Value)
+                        : (liveAct ?? prev?.LastActivityAt);
+                    string connState = ResolveConnectionState(effectiveStatus, lastActivityAt, now);
+
                     int? effectiveCap = r.Capacity ?? prev?.Capacity;
                     bool? effectiveChg = r.Charging ?? prev?.Charging;
                     var safeHist = hist ?? new List<HistoryPoint>();
@@ -102,9 +118,11 @@ public sealed class DeviceCoordinator
                     string? diagnostic = null;
                     if (effectiveStatus == "unsupported")
                     {
-                        diagnostic = string.IsNullOrWhiteSpace(r.Note)
-                            ? "已检测到设备，但当前通道未响应已知电量协议；建议确认是否支持蓝牙模式或运行 30 秒扫描校准"
-                            : $"{r.Note}（若该设备暂未在当前模式下开放电量上报，可切换蓝牙模式或使用 30 秒扫描校准）";
+                        diagnostic = connState == "active"
+                            ? $"已确认该设备正在实时输入（活跃），当前 2.4G 接收器未开放电量查询接口；若支持三模可切换蓝牙模式读取电量，或用 30 秒扫描探测"
+                            : (string.IsNullOrWhiteSpace(r.Note)
+                                ? "仅检测到无线接收器且近期无输入活动，可能未开机或未开放电量接口"
+                                : $"{r.Note}（若设备已开机输入但仍无电量，可切蓝牙模式或运行 30 秒扫描）");
                     }
 
                     _state.Devices[r.Id] = new DeviceSnapshot
@@ -119,6 +137,8 @@ public sealed class DeviceCoordinator
                         Charging = effectiveChg,
                         Status = effectiveStatus,
                         HasEverReported = hasEverReported,
+                        ConnectionState = connState,
+                        LastActivityAt = lastActivityAt,
                         LastSeenAt = lastSeen,
                         ReadingAgeSec = Math.Max(0, (int)((now - lastSeen) / 1000)),
                         DrainRatePerHour = drain,
@@ -130,19 +150,20 @@ public sealed class DeviceCoordinator
                     };
                 }
 
-                // 未在本次枚举到的历史设备：从未成功汇报过电量的 unsupported 直接清理，其余标 offline
+                // 未在本次枚举到的历史设备：从未成功汇报过电量的 unsupported 或已被移除的纯底座类设备直接清理，其余标 offline
                 var toRemove = new List<string>();
                 foreach (var (id, dev) in _state.Devices)
                 {
                     if (!seenIds.Contains(id))
                     {
-                        if (!dev.HasEverReported && dev.Status == "unsupported")
+                        if (!dev.HasEverReported && (dev.Status == "unsupported" || dev.Name.Contains("CD2", StringComparison.OrdinalIgnoreCase)))
                         {
                             toRemove.Add(id);
                         }
                         else
                         {
                             dev.Status = "offline";
+                            dev.ConnectionState = "disconnected";
                             dev.ReadingAgeSec = Math.Max(0, (int)((now - dev.LastSeenAt) / 1000));
                         }
                     }
@@ -171,10 +192,35 @@ public sealed class DeviceCoordinator
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var dev in _state.Devices.Values)
             {
+                long? liveAct = _activityMonitor?.GetLastActivityMs(dev.Id);
+                if (liveAct.HasValue && (!dev.LastActivityAt.HasValue || liveAct.Value > dev.LastActivityAt.Value))
+                {
+                    dev.LastActivityAt = liveAct.Value;
+                }
+                dev.ConnectionState = ResolveConnectionState(dev.Status, dev.LastActivityAt, now);
+                if (dev.Status == "unsupported" && dev.ConnectionState == "active")
+                {
+                    dev.Diagnostic = "已确认该设备正在实时输入（活跃），当前 2.4G 接收器未开放电量查询接口；若支持三模可切换蓝牙模式读取电量，或用 30 秒扫描探测";
+                }
                 dev.ReadingAgeSec = Math.Max(0, (int)((now - dev.LastSeenAt) / 1000));
             }
             return GetSnapshotUnsafe();
         }
+    }
+
+    public static string ResolveConnectionState(string effectiveStatus, long? lastActivityAtMs, long nowMs)
+    {
+        if (effectiveStatus is "online" or "charging") return "connected";
+        if (effectiveStatus == "asleep") return "asleep";
+        if (effectiveStatus == "offline") return "disconnected";
+        if (effectiveStatus == "unsupported")
+        {
+            const long ActiveWindowMs = 600_000L; // 10 分钟内有真实按键/移动输入
+            if (lastActivityAtMs.HasValue && (nowMs - lastActivityAtMs.Value) <= ActiveWindowMs)
+                return "active";
+            return "dongle_idle";
+        }
+        return "disconnected";
     }
 
     public static string ResolveEffectiveStatus(
@@ -207,7 +253,7 @@ public sealed class DeviceCoordinator
     {
         UpdatedAt = _updatedAtMs,
         Devices = _state.Devices.Values
-            .OrderByDescending(d => d.Status is "online" or "charging" ? 3 : d.Status == "asleep" ? 2 : d.Status == "unsupported" ? 1 : 0)
+            .OrderByDescending(d => d.Status is "online" or "charging" ? 4 : (d.Status == "unsupported" && d.ConnectionState == "active") ? 3 : d.Status == "asleep" ? 2 : d.Status == "unsupported" ? 1 : 0)
             .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .ToList(),
         HostBattery = _hostBattery

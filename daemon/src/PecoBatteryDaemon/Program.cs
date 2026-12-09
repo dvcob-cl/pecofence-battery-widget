@@ -34,12 +34,12 @@ internal static class Program
         string dataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PecoBatteryDaemon");
-        var coordinator = new DeviceCoordinator(dataDir);
 
         if (once)
         {
+            var onceCoordinator = new DeviceCoordinator(dataDir);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var snap = await coordinator.RefreshOnceAsync(cts.Token);
+            var snap = await onceCoordinator.RefreshOnceAsync(cts.Token);
             Console.WriteLine(JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
@@ -50,6 +50,10 @@ internal static class Program
             Console.Error.WriteLine($"PecoBatteryDaemon is already running on port {port}.");
             return 0;
         }
+
+        using var activityMonitor = new HidActivityMonitor();
+        activityMonitor.Start();
+        var coordinator = new DeviceCoordinator(dataDir, activityMonitor);
 
         using var appCts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>

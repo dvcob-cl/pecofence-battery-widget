@@ -31,7 +31,9 @@
     var t = global.PecoI18n.t;
     if (dev.status === "charging" || dev.charging) return t("charging");
     if (dev.status === "asleep") return t("asleep");
-    if (dev.status === "unsupported") return t("unsupported");
+    if (dev.status === "unsupported") {
+      return dev.connectionState === "active" ? t("activeNoBattery") : t("dongleIdle");
+    }
     if (dev.status === "offline") return t("offline");
     if (typeof dev.capacity === "number" && dev.capacity <= 20) return t("lowAlertAt") ? (dev.capacity + "%") : "Low";
     return (dev.transport || "2.4G").toUpperCase();
@@ -131,7 +133,11 @@
       var card = make("div", "device-card");
       card.dataset.deviceId = dev.id;
       if (dev.status === "asleep") card.classList.add("is-asleep");
-      if (dev.status === "unsupported") card.classList.add("is-unsupported");
+      if (dev.status === "unsupported") {
+        card.classList.add("is-unsupported");
+        if (dev.connectionState === "active") card.classList.add("is-active-nobat");
+        else card.classList.add("is-dongle-idle");
+      }
       if (dev.status === "offline") card.classList.add("is-offline");
 
       var head = make("div", "card-head");
@@ -150,7 +156,9 @@
       var stats = make("div", "card-stats");
       var statusEl = make("div", "card-status-text", formatStatusText(dev));
       if (dev.charging || dev.status === "charging") statusEl.classList.add("status-charging");
-      else if (dev.status === "unsupported") statusEl.classList.add("status-unsupported");
+      else if (dev.status === "unsupported") {
+        statusEl.classList.add(dev.connectionState === "active" ? "status-active-nobat" : "status-unsupported");
+      }
       else if (typeof dev.capacity === "number" && dev.capacity <= 20) statusEl.classList.add("status-low");
       stats.appendChild(statusEl);
 

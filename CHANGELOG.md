@@ -4,6 +4,38 @@
 
 ---
 
+## [v1.2.0] - 2026-12-09
+
+### 核心痛点与 GitHub 开源界调研结论
+1. **为何未接入设备（如 `Flydigi CD2` 底座）会与已接入不报电量的键盘混淆？**
+   - `37D7:6001`（Flydigi CD2）本质是纯充电底座，无任何标准 HID 输入集合（鼠标/键盘/手柄），原生 `battery-hub` 并未将其纳入 `FLYDIGI_PIDS`；此前误纳入并回退 `unsupported` 导致空底座与真实键盘混在一起。
+2. **GitHub 开源社区如何处理「2.4G 不开放电量」的键盘（调研 `battery-hub`、`HaloBattery`、`ferloom/Wireless-Device-Battery-Monitor`、`evoworks-control`）？**
+   - 经比对社区代码与 Issue（`HaloBattery#679`、`WDBM#936`/`#1195`）并对 `EVO80 2.4G` 实机测试 PMO Hub（`AA 10 / AA 30`）与 VIA（`08 00 07`），确认包括 EVO75 / EVO80 / 部分 Cidoo / PMO 在内的 2.4G 原厂固件仅在键盘本体灯光指示电量、不向主机转发电池遥测；开源界的一致做法是：**先覆盖所有已知通用协议，再对不响应设备启用指数退避，绝不伪造电量，转而引导蓝牙 BLE 或机身指示，并区分真实使用状态**。
+
+### 新增与改进 (Added & Changed)
+- **纯底座/无输入供应商节点过滤 (`FlydigiDriver` + `HidDriverManager`)**：
+  - 将 `FlydigiDriver.KnownPids` 收敛为 `{ 0x2401, 0x2501, 0x2502 }`（移除 `0x6001` 充电底座），并加强 `IsLikelyWirelessPeripheral`：无标准输入接口（键/鼠/柄）且非明确耳机音频节点的孤立供应商节点不再被误列为外设。
+- **隐私安全的只读输入活跃度鉴别 (`HidActivityMonitor`)**：
+  - 仅通过 Win32 `RegisterRawInputDevices (RIDEV_INPUTSINK)` + `GetRawInputData(RID_HEADER)` 读取触发输入的设备句柄映射 `hid:vid:pid`（**绝不读取任何键码、字符或坐标**），自动输出 `connectionState`（`connected` / `active` / `dongle_idle` / `asleep` / `disconnected`）与 `lastActivityAt`。
+  - 当检测到您正在使用键盘时，即使 2.4G 接收器不报电量，也会明确标示为 **「已接入(活跃) · 2.4G不报电量」**（黄色），而未使用的空接收器则标为 **「仅接收器 · 未活跃」**（灰色并支持折叠）。
+- **协议族再扩展与指数退避**：
+  - `UniversalChipsetDriver` 新增 **PMO Hub 会话协议（`AA 10/30/11`）**、**WOBKEY Rainy75 V2（`BE BB 04 ED`）**，并引入 `30s → 60s → 120s → 240s → 300s` 指数退避，降低无效 HID 发包干扰。
+  - 新增 `WindowsHidBatteryProvider`，支持通过 Windows `GUID_DEVINTERFACE_BATTERY` + `IOCTL_BATTERY_QUERY_STATUS` 读取标准 HID Battery 外设电量。
+- **UI 与版本同步**：
+  - 桌面脚本围栏 `pecofence-battery-widget.py` 与 Web 插件 `1.2.0` 同步区分展示「已接入(活跃)」与「仅接收器 · 未活跃」。
+  - `/api/health` 升级至 `1.2.0`，单元测试扩充至 **44 项**。
+
+### 回滚方式 (Rollback)
+如需回退至 `v1.1.0`：
+```powershell
+git checkout v1.1.0
+.\scripts\stop-daemon.ps1
+.\scripts\build-daemon.ps1
+.\scripts\start-daemon.ps1
+```
+
+---
+
 ## [v1.1.0] - 2026-12-09
 
 ### 两个 Bug 的共性复盘与通用化方案总览

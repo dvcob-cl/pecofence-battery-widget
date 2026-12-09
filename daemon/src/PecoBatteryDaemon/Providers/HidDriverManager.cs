@@ -24,10 +24,24 @@ public sealed class HidDriverManager
         "g1500 bar", "soundbar", "virtual", "vjoy", "vigem", "touchpad", "trackpad"
     };
 
+    private static readonly string[] DockNoiseKeywords =
+    {
+        "dock", "cd2", "charging base", "charger", "cradle"
+    };
+
     private static readonly string[] WirelessNameKeywords =
     {
         "2.4g", "wireless", "dongle", "receiver", "无线", "接收器", "bluetooth", "tri-mode", "三模"
     };
+
+    public void ResetBackoffs()
+    {
+        foreach (var d in _drivers)
+        {
+            if (d is UniversalChipsetDriver uc)
+                uc.ResetBackoff();
+        }
+    }
 
     public async Task<IReadOnlyList<BatteryReading>> PollAsync(
         IReadOnlyList<CustomProfile> customProfiles, CancellationToken ct)
@@ -196,8 +210,27 @@ public sealed class HidDriverManager
                 return false;
         }
 
+        bool hasStandardInput = dev.Channels.Any(c =>
+            c.UsagePage == 0x01 && c.Usage is 0x02 or 0x04 or 0x05 or 0x06);
+
+        if (!hasStandardInput)
+        {
+            foreach (var dockKw in DockNoiseKeywords)
+            {
+                if (text.Contains(dockKw, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
+
         string kind = InferDeviceKind(dev);
         if (kind is not ("keyboard" or "mouse" or "headset" or "controller"))
+            return false;
+
+        // 严格门槛：必须具备标准输入接口或明确音频耳机标识，杜绝孤立供应商集合节点（如充电底座/杂项控制器）被误报
+        bool hasAudioHeadsetHint = kind == "headset" && (
+            text.Contains("headset") || text.Contains("headphone") || text.Contains("earbud") ||
+            text.Contains("blackshark") || text.Contains("kraken") || text.Contains("barracuda"));
+        if (!hasStandardInput && !hasAudioHeadsetHint)
             return false;
 
         if (dev.IsBluetooth)
@@ -209,9 +242,8 @@ public sealed class HidDriverManager
                 return true;
         }
 
-        bool hasInputHid = dev.Channels.Any(c => c.UsagePage == 0x01 && c.Usage is 0x02 or 0x04 or 0x05 or 0x06);
         bool hasVendorChannel = dev.Channels.Any(c => c.UsagePage >= 0xff00);
-        return hasInputHid && hasVendorChannel;
+        return hasStandardInput && hasVendorChannel;
     }
 
     public static string BuildChannelSummary(HidLogicalDevice dev)

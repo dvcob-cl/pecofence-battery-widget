@@ -4,7 +4,7 @@
 
 | 端点 | 方法 | 说明 | 返回示例概要 |
 |---|---|---|---|
-| `/api/health` | `GET` | 健康检查与运行状态 | `{"ok":true,"version":"1.1.0","port":19215,"uptimeSec":42,"providers":[...]}` |
+| `/api/health` | `GET` | 健康检查与运行状态 | `{"ok":true,"version":"1.2.0","port":19215,"uptimeSec":42,"providers":[...]}` |
 | `/api/devices` | `GET` | 获取全部设备实时快照与本机电池 | `{"updatedAt":179...,"devices":[DeviceSnapshot],"hostBattery":null\|{...}}` |
 | `/api/devices/refresh` | `POST` | 立即触发全量重扫并返回快照 | 同 `/api/devices` |
 | `/api/devices/{id}/history?range=24h\|7d` | `GET` | 查询单设备 24h / 7d 采样点与统计 | `{"id":"...","range":"24h","points":[{"t":...,"c":97,"ch":0}],"drainPerHour":1.2,"etaMinutes":4200,"lastChargedAt":...}` |
@@ -26,7 +26,8 @@
 | `LogitechHidppDriver` | VID `0x046D` HID++ 2.0 Long Report (`0x11`)，支持 `0x1004` Unified Battery、`0x1000` Battery Status、`0x1001` Voltage 锂电放电曲线，自动遍历直连 `0xFF` 与接收器 Slot `1..6`。 |
 | `ControllersDriver` | PlayStation DualSense / DualShock 4（含蓝牙校准激活 `0x05`）、Nintendo Switch Pro / Joy-Con（Subcommand `0x02`）、8BitDo D-input / Ultimate 2 2.4G、Steam Controller。 |
 | `TabledHidDriver` | HECATE G5 Max (`0x35BB`) 唤醒+查询、ASUS ROG (`0x0B05`)、SteelSeries (`0x1038`)、HyperX (`0x03F0`)、Corsair Bragi (`0x1B1C`)、ATK/VXE Compx (`0x3554`)、MCHOSE (`0x36A7`)。 |
-| `UniversalChipsetDriver` | 按 HID 通道特征跨品牌匹配 5 大芯片协议族：Akko/Telink (`0xFF1C/0x0092`)、Compx 20B 键盘 (`0xFF02/0x0002`)、SONiX/QMK-VIA (`0xFF60/0x0061`, `0xFF80/0x0001`)、YJX (`0xFF01/0x0010`)、Sinowealth (`0xFFA0+0xFFFF`)。 |
+| `WindowsHidBatteryProvider` | 枚举 Windows `GUID_DEVINTERFACE_BATTERY` 下的 `hid#` 设备，通过 `IOCTL_BATTERY_QUERY_STATUS` 读取标准 HID 电池电量（过滤本机 `acpi#`）。 |
+| `UniversalChipsetDriver` | 按 HID 通道特征跨品牌匹配 5 大芯片协议族（含指数退避 `30s..300s`）：Akko/Telink (`0xFF1C/0x0092`)、Compx 20B 键盘 (`0xFF02/0x0002`)、SONiX/QMK-VIA/PMO Hub/Rainy75 V2 (`0xFF60/0x0061`, `0xFF80/0x0001`)、YJX (`0xFF01/0x0010`)、Sinowealth (`0xFFA0+0xFFFF`)。 |
 | `GenericCalibratedDriver` | 支持未知设备 30 秒扫描捕获与任意偏移/量程缩放 Profile（如未内置的国产三模键盘）。 |
 
 ---
@@ -40,6 +41,6 @@
 | `1532:00B3` | Razer HyperPolling Wireless Dongle | `razer` | **97% (`online`, 未充电)** | 与 Razer 鼠标真实电量一致 |
 | `37D7:2502` | Flydigi APEX 6 | `flydigi` | **100% (`online`, 未充电)** | `0xFFA0/0x0001` 精准读取 |
 | `1532:0555` | Razer BlackShark V2 Pro (2023) | `razer` | **`online`（已实测真实电量与充电状态，v1.0.1 修复）** | 通过 `0xFF00` `"PA"`/`"PI"` 协议读取 |
-| `37D7:6001` | Flydigi CD2 | `flydigi` | **`asleep`** | 辅助接收器/未唤醒态 |
-| `36B0:3002` | EVO80 2.4G（机械键盘接收器） | `universal-chipset` | **`unsupported`（已检出并展示诊断提示，v1.1.0 修复）** | 原厂 2.4G 固件未向主机开放电量查询（可切蓝牙模式读取 BLE GATT `0x180F` 或使用 30s 扫描） |
+| `37D7:6001` | Flydigi CD2 | 已排除 | 不误报（v1.2.0 修正） | 为纯充电底座（无标准输入集合） |
+| `36B0:3002` | EVO80 2.4G（机械键盘接收器） | `universal-chipset` | **`unsupported` + `active`/`dongle_idle`（v1.2.0 活跃鉴别）** | 原厂 2.4G 固件（包括 PMO/VIA 探测）未向主机开放电量；RawInput 可精确鉴别活跃打字接入状态 |
 | `35BB:B001` | HECATE G1500 BAR | 已排除 | 不误报 | 为桌面条形音箱，无内置电池 |

@@ -169,5 +169,56 @@ Assert(viaBat.Matched && !viaBat.Offline && viaBat.Capacity == 76, "Universal VI
 var yjx = UniversalChipsetDriver.ParseYjxReply(new byte[] { 0xaa, 0x30, 0, 0, 0, 0, 0, 0, 88, 0x01 });
 Assert(yjx.Matched && !yjx.Offline && yjx.Capacity == 88 && yjx.Charging, "Universal YJX parses 88% charging");
 
+// 10. 底座隔离与 Flydigi 精确匹配
+var cd2Dock = new HidLogicalDevice
+{
+    Id = "hid:37d7:6001",
+    VendorId = 0x37d7,
+    ProductId = 0x6001,
+    Product = "Flydigi CD2",
+    Manufacturer = "flydigi",
+    Channels = new() { new HidChannelInfo { UsagePage = 0xffa0, Usage = 0x0001, InputReportLength = 65, OutputReportLength = 65 } }
+};
+var apex6 = new HidLogicalDevice
+{
+    Id = "hid:37d7:2502",
+    VendorId = 0x37d7,
+    ProductId = 0x2502,
+    Product = "Flydigi APEX 6",
+    Channels = new() { new HidChannelInfo { UsagePage = 0xffa0, Usage = 0x0001, InputReportLength = 33, OutputReportLength = 33 } }
+};
+var flyDriver = new FlydigiDriver();
+Assert(!flyDriver.Matches(cd2Dock) && flyDriver.Matches(apex6), "FlydigiDriver excludes CD2 dock (0x6001) and matches APEX 6 (0x2502)");
+Assert(!HidDriverManager.IsLikelyWirelessPeripheral(cd2Dock), "HidDriverManager excludes CD2 pure vendor dock");
+
+// 11. PMO Hub / Rainy75 V2 / 退避策略
+var pmoReply = new byte[33];
+pmoReply[0] = 0x00; pmoReply[1] = 0xaa; pmoReply[2] = 0x30; pmoReply[8] = 0x55; pmoReply[9] = 78;
+Assert(UniversalChipsetDriver.ParsePmoBatteryReply(pmoReply) == 78, "Universal PMO Hub parses 78%");
+pmoReply[8] = 0x0f;
+Assert(UniversalChipsetDriver.ParsePmoBatteryReply(pmoReply) == null, "Universal PMO Hub rejects error 0x0F");
+
+var rainyV2 = UniversalChipsetDriver.ParseRainy75V2Reply(new byte[] { 0x00, 0xbe, 0xbb, 0x06, 85, 0x02, 0xed });
+Assert(rainyV2.Matched && rainyV2.Capacity == 85 && rainyV2.Charging, "Universal Rainy75 V2 parses 85% charging");
+
+Assert(UniversalChipsetDriver.ComputeBackoffSeconds(false, 1) == 30
+    && UniversalChipsetDriver.ComputeBackoffSeconds(false, 2) == 60
+    && UniversalChipsetDriver.ComputeBackoffSeconds(false, 3) == 120
+    && UniversalChipsetDriver.ComputeBackoffSeconds(false, 8) == 300,
+    "Exponential backoff grows 30 -> 60 -> 120 -> 300 cap");
+
+// 12. 只读 Raw Input 活跃追踪与四态连接态解析
+Assert(HidActivityMonitor.ExtractDeviceIdFromRawPath(@"\\?\HID#VID_36B0&PID_3002&MI_00#7&1bad87f9&0&0000#{884b96c3}") == "hid:36b0:3002",
+    "RawInput path extracts hid:36b0:3002");
+Assert(DeviceCoordinator.ResolveConnectionState("unsupported", nowMs - 10_000L, nowMs) == "active",
+    "Unsupported with recent input -> active");
+Assert(DeviceCoordinator.ResolveConnectionState("unsupported", null, nowMs) == "dongle_idle",
+    "Unsupported without input -> dongle_idle");
+
+// 13. Windows HID Battery Class 百分比计算
+Assert(WindowsHidBatteryProvider.ComputeBatteryPercent(3000, 4000) == 75
+    && WindowsHidBatteryProvider.ComputeBatteryPercent(uint.MaxValue, 100) == null,
+    "WindowsHidBatteryProvider computes 75% and guards u32.MaxValue");
+
 Console.WriteLine($"SUMMARY: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

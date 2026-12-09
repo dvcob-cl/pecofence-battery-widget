@@ -69,10 +69,10 @@ public sealed class LocalHttpServer
                 await WriteJsonAsync(res, 200, new
                 {
                     ok = true,
-                    version = "1.1.0",
+                    version = "1.2.0",
                     port = _port,
                     uptimeSec = (int)(DateTime.UtcNow - _startedAtUtc).TotalSeconds,
-                    providers = new[] { "bluetooth-classic-xinput", "ble-gatt", "hid-drivers", "host-battery" }
+                    providers = new[] { "bluetooth-classic-xinput", "ble-gatt", "windows-hid-battery", "hid-drivers", "raw-input-activity", "host-battery" }
                 });
                 return;
             }

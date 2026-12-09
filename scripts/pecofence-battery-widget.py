@@ -55,10 +55,11 @@ def battery_bar(percent, width=10):
 
 def status_color(dev):
     st = dev.get("status")
+    conn = dev.get("connectionState")
     if st in ("asleep", "offline"):
         return "gray"
     if st == "unsupported":
-        return "yellow"
+        return "yellow" if conn == "active" else "gray"
     if st == "charging" or dev.get("charging"):
         return "blue"
     cap = dev.get("capacity")
@@ -117,14 +118,20 @@ def build_lines(data, detail_id, include_asleep):
             "online": "在线",
             "charging": "充电中 ⚡",
             "asleep": "休眠或已关机",
-            "unsupported": "已接入 · 未开放电量",
+            "unsupported": "已接入(活跃) · 2.4G不报电量" if target.get("connectionState") == "active" else "仅接收器 · 未活跃/未开放电量",
             "offline": "已断开",
         }
         st_label = st_map.get(target.get("status"), target.get("status") or "")
         lines.append(f"状态: {st_label}  ·  通道: {(target.get('transport') or '').upper()} ({target.get('driver')}) | color=gray")
         if target.get("status") == "unsupported":
-            diag = target.get("diagnostic") or target.get("note") or "当前 2.4G 接收器未开放主机电量查询，可尝试切换蓝牙模式或 30s 扫描校准"
-            lines.append(f"诊断: {safe_tip(diag)} | icon=💡 color=yellow")
+            last_act = target.get("lastActivityAt")
+            if last_act:
+                act_age = max(0, int(time.time() - last_act / 1000.0))
+                lines.append(f"输入活跃检测: 最近输入于 {format_age(act_age)}（已确认接入且正在使用） | icon=⌨️ color=yellow")
+            else:
+                lines.append("输入活跃检测: 暂未捕获到按键或移动（可能仅插着接收器或未开机） | icon=💤 color=gray")
+            diag = target.get("diagnostic") or target.get("note") or "该设备 2.4G 接收器未开放主机电量查询，可尝试切换蓝牙模式或查看机身指示灯"
+            lines.append(f"硬件说明: {safe_tip(diag)} | icon=💡 color=yellow")
             try:
                 scan_st = http_json("GET", "/api/scan/status")
                 if scan_st.get("active"):
@@ -160,17 +167,22 @@ def build_lines(data, detail_id, include_asleep):
         return lines
 
     online_count = sum(1 for d in devices if d.get("status") in ("online", "charging"))
-    unsupported_count = sum(1 for d in devices if d.get("status") == "unsupported")
-    asleep_count = sum(1 for d in devices if d.get("status") in ("asleep", "offline"))
+    active_nobat_count = sum(1 for d in devices if d.get("status") == "unsupported" and d.get("connectionState") == "active")
+    asleep_count = sum(1 for d in devices if d.get("status") in ("asleep", "offline") or (d.get("status") == "unsupported" and d.get("connectionState") != "active"))
     now_str = datetime.now().strftime("%H:%M:%S")
     head_parts = [f"在线 {online_count} 台"]
-    if unsupported_count > 0:
-        head_parts.append(f"未开放 {unsupported_count} 台")
+    if active_nobat_count > 0:
+        head_parts.append(f"已接入(无电量) {active_nobat_count} 台")
     head_parts.append(f"共 {len(devices)} 台 ({now_str})")
     lines.append(f"{' · '.join(head_parts)} | icon=🔋 color=blue")
     lines.append("---")
 
-    visible = [d for d in devices if include_asleep or d.get("status") in ("online", "charging", "unsupported")]
+    visible = [
+        d for d in devices
+        if include_asleep
+        or d.get("status") in ("online", "charging")
+        or (d.get("status") == "unsupported" and d.get("connectionState") == "active")
+    ]
     if not visible:
         lines.append("当前暂无在线外设（可展开休眠设备或点击刷新） | color=gray")
 
@@ -178,6 +190,7 @@ def build_lines(data, detail_id, include_asleep):
         icon = KIND_ICONS.get(d.get("kind"), "🔋")
         name = d.get("name") or d.get("id")
         st = d.get("status")
+        conn = d.get("connectionState")
         cap = d.get("capacity")
         color = status_color(d)
         did = d.get("id")
@@ -190,7 +203,7 @@ def build_lines(data, detail_id, include_asleep):
             bar = battery_bar(cap, 8)
             row = f"{name}  {bar}  {cap}%"
         elif st == "unsupported":
-            row = f"{name}  已接入 · 未开放电量"
+            row = f"{name}  已接入(活跃) · 2.4G不报电量" if conn == "active" else f"{name}  仅接收器 · 未活跃"
         else:
             last_str = f" (上次 {cap}%)" if isinstance(cap, int) else ""
             row = f"{name}  休眠/关机{last_str}"

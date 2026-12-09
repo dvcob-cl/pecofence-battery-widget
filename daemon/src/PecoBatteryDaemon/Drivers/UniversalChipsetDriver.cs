@@ -21,6 +21,20 @@ public sealed class UniversalChipsetDriver : IHidBatteryDriver
     }
 
     private readonly Dictionary<string, ChipsetFamily> _workingFamilyByDevice = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (int Misses, DateTime NextTryUtc)> _probeBackoff = new(StringComparer.OrdinalIgnoreCase);
+
+    public static int ComputeBackoffSeconds(bool hadKnownProtocol, int missCount)
+    {
+        if (hadKnownProtocol) return 20;
+        int shift = Math.Clamp(missCount - 1, 0, 4);
+        return Math.Min(300, 30 << shift);
+    }
+
+    public void ResetBackoff(string? deviceId = null)
+    {
+        if (string.IsNullOrEmpty(deviceId)) _probeBackoff.Clear();
+        else _probeBackoff.Remove(deviceId);
+    }
 
     public bool Matches(HidLogicalDevice device) => EnumerateCandidateFamilies(device).Any();
 
@@ -56,9 +70,23 @@ public sealed class UniversalChipsetDriver : IHidBatteryDriver
     public async Task<HidDriverOutcome> ReadBatteryAsync(HidLogicalDevice device, CancellationToken ct)
     {
         var candidates = EnumerateCandidateFamilies(device).ToList();
-        if (_workingFamilyByDevice.TryGetValue(device.Id, out var cached) && candidates.Remove(cached))
+        bool hasWorking = _workingFamilyByDevice.TryGetValue(device.Id, out var cached);
+        if (hasWorking && candidates.Remove(cached))
         {
             candidates.Insert(0, cached);
+        }
+
+        if (_probeBackoff.TryGetValue(device.Id, out var bo) && DateTime.UtcNow < bo.NextTryUtc)
+        {
+            return new HidDriverOutcome
+            {
+                Success = false,
+                IsAsleepOrOff = true,
+                IsConfirmedOff = false,
+                DisplayName = string.IsNullOrWhiteSpace(device.Product) ? null : device.Product,
+                Vendor = string.IsNullOrWhiteSpace(device.Manufacturer) ? null : device.Manufacturer,
+                Note = "chipset protocol no answer (backoff)"
+            };
         }
 
         HidDriverOutcome? confirmedOff = null;
@@ -80,12 +108,14 @@ public sealed class UniversalChipsetDriver : IHidBatteryDriver
             if (outcome.Success)
             {
                 _workingFamilyByDevice[device.Id] = fam;
+                _probeBackoff.Remove(device.Id);
                 return outcome;
             }
 
             if (outcome.IsConfirmedOff)
             {
                 _workingFamilyByDevice[device.Id] = fam;
+                _probeBackoff.Remove(device.Id);
                 confirmedOff = outcome;
                 break;
             }
@@ -94,6 +124,11 @@ public sealed class UniversalChipsetDriver : IHidBatteryDriver
         }
 
         if (confirmedOff != null) return confirmedOff;
+
+        int misses = (_probeBackoff.TryGetValue(device.Id, out var prevBo) ? prevBo.Misses : 0) + 1;
+        int waitSec = ComputeBackoffSeconds(hasWorking, misses);
+        _probeBackoff[device.Id] = (misses, DateTime.UtcNow.AddSeconds(waitSec));
+
         return lastFailure ?? new HidDriverOutcome
         {
             Success = false,
@@ -326,6 +361,50 @@ public sealed class UniversalChipsetDriver : IHidBatteryDriver
         return (true, false, lvl);
     }
 
+    public static byte[] BuildPmoFrame(int outLen, byte cmd, byte payloadLen)
+    {
+        var f = new byte[Math.Max(6, outLen)];
+        f[0] = 0x00;
+        f[1] = 0xaa;
+        f[2] = cmd;
+        f[3] = 0x00;
+        f[4] = 0x00;
+        f[5] = payloadLen;
+        return f;
+    }
+
+    public static bool IsPmoSessionOk(byte[]? f)
+    {
+        if (f == null) return false;
+        int o = (f.Length >= 2 && f[0] == 0x00 && f[1] == 0xaa) ? 1 : 0;
+        return f.Length > o + 7 && f[o] == 0xaa && f[o + 7] == 0x55;
+    }
+
+    public static int? ParsePmoBatteryReply(byte[]? f)
+    {
+        if (f == null) return null;
+        int o = (f.Length >= 2 && f[0] == 0x00 && f[1] == 0xaa) ? 1 : 0;
+        if (f.Length <= o + 8 || f[o] != 0xaa || f[o + 1] != 0x30 || f[o + 2] != 0x00 || f[o + 3] != 0x00)
+            return null;
+        if (f[o + 7] != 0x55) return null;
+        int lvl = f[o + 8];
+        return lvl is >= 1 and <= 100 ? lvl : null;
+    }
+
+    public static (bool Matched, int Capacity, bool Charging) ParseRainy75V2Reply(byte[]? f)
+    {
+        if (f == null || f.Length < 6) return (false, 0, false);
+        int o = (f.Length >= 7 && f[0] == 0x00 && f[1] == 0xbe && f[2] == 0xbb) ? 1 : 0;
+        if (f.Length < o + 6 || f[o] != 0xbe || f[o + 1] != 0xbb) return (false, 0, false);
+        int len = f[o + 2];
+        if (len is not (0x06 or 0x0a or 0x0e)) return (false, 0, false);
+        if (f.Length < o + len || f[o + len - 1] != 0xed) return (false, 0, false);
+        int pct = f[o + 3];
+        int state = f[o + 4];
+        if (pct < 1 || pct > 100 || state > 2) return (false, 0, false);
+        return (true, pct, state == 2);
+    }
+
     private static Task<HidDriverOutcome> ReadSonixOrViaAsync(HidLogicalDevice d, CancellationToken ct)
     {
         var ch = FindSonixOrViaChannel(d);
@@ -384,6 +463,82 @@ public sealed class UniversalChipsetDriver : IHidBatteryDriver
                         return Task.FromResult(p.Offline
                             ? new HidDriverOutcome { IsAsleepOrOff = true, IsConfirmedOff = true, DisplayName = name, Kind = kind, Vendor = vendor, Note = "keyboard is off" }
                             : new HidDriverOutcome { Success = true, Capacity = p.Capacity, Charging = false, DisplayName = name, Kind = kind, Vendor = vendor });
+                    }
+                }
+            }
+        }
+
+        // 4) PMO Hub 会话协议 (AA 10 -> AA 30 -> AA 11)
+        if (ch.UsagePage == 0xff60 && ch.Usage == 0x0061 && (outLen == 33 || outLen == 65) && !ct.IsCancellationRequested)
+        {
+            byte pmoPayloadLen = (byte)(outLen - 1 - 8);
+            bool pmoStarted = false;
+            try
+            {
+                if (HidDeviceSession.WriteOutputReport(handle, BuildPmoFrame(outLen, 0x10, pmoPayloadLen), 200))
+                {
+                    var startDeadline = DateTime.UtcNow.AddMilliseconds(260);
+                    while (DateTime.UtcNow < startDeadline && !ct.IsCancellationRequested)
+                    {
+                        var f = HidDeviceSession.ReadInputReport(handle, inLen, 90);
+                        if (IsPmoSessionOk(f))
+                        {
+                            pmoStarted = true;
+                            break;
+                        }
+                    }
+                }
+                if (pmoStarted && HidDeviceSession.WriteOutputReport(handle, BuildPmoFrame(outLen, 0x30, 0x18), 200))
+                {
+                    var batDeadline = DateTime.UtcNow.AddMilliseconds(300);
+                    while (DateTime.UtcNow < batDeadline && !ct.IsCancellationRequested)
+                    {
+                        var f = HidDeviceSession.ReadInputReport(handle, inLen, 90);
+                        var lvl = ParsePmoBatteryReply(f);
+                        if (lvl.HasValue)
+                        {
+                            return Task.FromResult(new HidDriverOutcome
+                            {
+                                Success = true,
+                                Capacity = lvl.Value,
+                                Charging = false,
+                                DisplayName = name,
+                                Kind = kind,
+                                Vendor = vendor
+                            });
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (pmoStarted)
+                    HidDeviceSession.WriteOutputReport(handle, BuildPmoFrame(outLen, 0x11, pmoPayloadLen), 150);
+            }
+        }
+
+        // 5) WOBKEY Rainy75 V2 大包协议 (BE BB 04 ED)
+        if (ch.UsagePage == 0xff60 && ch.Usage == 0x0061 && outLen >= 65 && !ct.IsCancellationRequested)
+        {
+            var rainyReq = BuildPadded(outLen, 0x00, 0xbe, 0xbb, 0x04, 0xed);
+            if (HidDeviceSession.WriteOutputReport(handle, rainyReq, 200))
+            {
+                var rDeadline = DateTime.UtcNow.AddMilliseconds(260);
+                while (DateTime.UtcNow < rDeadline && !ct.IsCancellationRequested)
+                {
+                    var f = HidDeviceSession.ReadInputReport(handle, inLen, 90);
+                    var r = ParseRainy75V2Reply(f);
+                    if (r.Matched)
+                    {
+                        return Task.FromResult(new HidDriverOutcome
+                        {
+                            Success = true,
+                            Capacity = r.Capacity,
+                            Charging = r.Charging,
+                            DisplayName = name,
+                            Kind = kind,
+                            Vendor = vendor
+                        });
                     }
                 }
             }

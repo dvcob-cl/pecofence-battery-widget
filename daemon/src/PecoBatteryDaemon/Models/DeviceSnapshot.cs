@@ -47,6 +47,12 @@ public sealed class DeviceSnapshot
     [JsonPropertyName("hasEverReported")]
     public bool HasEverReported { get; set; }
 
+    [JsonPropertyName("connectionState")]
+    public string ConnectionState { get; set; } = "disconnected"; // connected | active | dongle_idle | asleep | disconnected
+
+    [JsonPropertyName("lastActivityAt")]
+    public long? LastActivityAt { get; set; }
+
     [JsonPropertyName("lastSeenAt")]
     public long LastSeenAt { get; set; }
 
