@@ -1,15 +1,10 @@
 ﻿param(
     [int]$Port = 19215,
-    [int]$Interval = 15
+    [int]$Interval = 15,
+    [switch]$LegacyDotnet
 )
 
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
-$dll = Join-Path $root "daemon\publish\PecoBatteryDaemon.dll"
-
-if (-not (Test-Path $dll)) {
-    & (Join-Path $PSScriptRoot "build-daemon.ps1")
-}
 
 function Test-LocalHealth {
     param([int]$TargetPort)
@@ -34,20 +29,38 @@ function Test-LocalHealth {
 
 $existing = Test-LocalHealth -TargetPort $Port
 if ($existing -and $existing.ok) {
-    Write-Host "PecoBatteryDaemon already running on port $Port (uptime: $($existing.uptimeSec)s)." -ForegroundColor Green
+    $rt = if ($existing.runtime) { $existing.runtime } else { "dotnet" }
+    Write-Host "PecoBatteryDaemon already running on port $Port (runtime: $rt, uptime: $($existing.uptimeSec)s)." -ForegroundColor Green
     exit 0
 }
 
-$dotnet = (Get-Command dotnet).Source
-Write-Host "Starting PecoBatteryDaemon (headless via dotnet exec, port $Port, interval ${Interval}s)..." -ForegroundColor Cyan
+if ($LegacyDotnet) {
+    $root = Split-Path -Parent $PSScriptRoot
+    $dll = Join-Path $root "daemon\publish\PecoBatteryDaemon.dll"
+    if (-not (Test-Path $dll)) {
+        & (Join-Path $PSScriptRoot "build-daemon.ps1") -LegacyDotnet
+    }
+    $dotnet = (Get-Command dotnet).Source
+    $cmdLine = "`"$dotnet`" exec `"$dll`" --port $Port --interval $Interval"
+    $exePath = $dotnet
+    $argList = @("exec", "`"$dll`"", "--port", "$Port", "--interval", "$Interval")
+    Write-Host "Starting legacy PecoBatteryDaemon (.NET, port $Port, interval ${Interval}s)..." -ForegroundColor Cyan
+} else {
+    $exePath = Join-Path $env:LOCALAPPDATA "PecoBatteryDaemon\PecoBatteryDaemonNative.exe"
+    if (-not (Test-Path $exePath)) {
+        & (Join-Path $PSScriptRoot "build-daemon.ps1")
+    }
+    $cmdLine = "`"$exePath`" --port $Port --interval $Interval"
+    $argList = @("--port", "$Port", "--interval", "$Interval")
+    Write-Host "Starting PecoBatteryDaemonNative (C++17, port $Port, interval ${Interval}s)..." -ForegroundColor Cyan
+}
 
 $daemonPid = $null
 $proc = $null
 try {
-    # 使用 Win32_Process 创建独立后台进程，避免在子 Shell/自动化任务结束时被作业对象连带终止
     $startup = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
     $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine = "`"$dotnet`" exec `"$dll`" --port $Port --interval $Interval"
+        CommandLine = $cmdLine
         ProcessStartupInformation = $startup
     }
     if ($res.ReturnValue -eq 0 -and $res.ProcessId) {
@@ -58,13 +71,13 @@ try {
 }
 
 if (-not $daemonPid) {
-    $proc = Start-Process -FilePath $dotnet -ArgumentList @("exec", "`"$dll`"", "--port", "$Port", "--interval", "$Interval") -WindowStyle Hidden -PassThru
+    $proc = Start-Process -FilePath $exePath -ArgumentList $argList -WindowStyle Hidden -PassThru
     $daemonPid = $proc.Id
 }
 
 $ready = $false
 for ($i = 0; $i -lt 25; $i++) {
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 250
     if ($proc -and $proc.HasExited) {
         throw "PecoBatteryDaemon exited unexpectedly with code $($proc.ExitCode)"
     }

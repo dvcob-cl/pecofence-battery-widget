@@ -4,7 +4,7 @@
 
 | 端点 | 方法 | 说明 | 返回示例概要 |
 |---|---|---|---|
-| `/api/health` | `GET` | 健康检查与运行状态 | `{"ok":true,"version":"1.2.0","port":19215,"uptimeSec":42,"providers":[...]}` |
+| `/api/health` | `GET` | 健康检查与运行状态 | `{"ok":true,"version":"2.0.0","runtime":"native-cpp","port":19215,"uptimeSec":42,"providers":[...]}` |
 | `/api/devices` | `GET` | 获取全部设备实时快照与本机电池 | `{"updatedAt":179...,"devices":[DeviceSnapshot],"hostBattery":null\|{...}}` |
 | `/api/devices/refresh` | `POST` | 立即触发全量重扫并返回快照 | 同 `/api/devices` |
 | `/api/devices/{id}/history?range=24h\|7d` | `GET` | 查询单设备 24h / 7d 采样点与统计 | `{"id":"...","range":"24h","points":[{"t":...,"c":97,"ch":0}],"drainPerHour":1.2,"etaMinutes":4200,"lastChargedAt":...}` |

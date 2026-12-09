@@ -4,19 +4,17 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
-$dll = Join-Path $root "daemon\publish\PecoBatteryDaemon.dll"
-if (-not (Test-Path $dll)) {
+$exePath = Join-Path $env:LOCALAPPDATA "PecoBatteryDaemon\PecoBatteryDaemonNative.exe"
+if (-not (Test-Path $exePath)) {
     & (Join-Path $PSScriptRoot "build-daemon.ps1")
 }
 
-$dotnet = (Get-Command dotnet).Source
 $startupDir = [Environment]::GetFolderPath("Startup")
 $vbsPath = Join-Path $startupDir "PecoBatteryDaemon.vbs"
 
 $vbsContent = @"
 Set WshShell = CreateObject("WScript.Shell")
-WshShell.Run """$dotnet"" exec ""$dll"" --port $Port --interval $Interval", 0, False
+WshShell.Run """$exePath"" --port $Port --interval $Interval", 0, False
 "@
 Set-Content -Path $vbsPath -Value $vbsContent -Encoding ASCII
-Write-Host "Registered silent user-login startup: $vbsPath" -ForegroundColor Green
+Write-Host "Registered silent user-login startup: $vbsPath ($exePath)" -ForegroundColor Green

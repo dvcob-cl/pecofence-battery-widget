@@ -1,47 +1,35 @@
-# Peripheral Battery (`peripheral-battery`)
+# Peripheral Battery · 外设电量监控 (`v2.0.0`)
 
-Real-time PecoFence desktop widget for monitoring the battery level of all connected wireless peripherals (mice, keyboards, headsets, and game controllers), modeled after [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub).
-
-外设电量实时监控 PecoFence 桌面小工具：集中显示无线鼠标、键盘、耳机、手柄的实时电量环、24 小时/7 天历史曲线、耗电速率与预计续航时间，并支持未知设备 30 秒扫描校准与低电量桌面提醒。
+Real-time battery monitor for wireless peripherals (mice, keyboards, headsets, and game controllers) rendered natively inside PecoFence's `light` layer (`QuickJS` + `canvas` + `chart`). Zero browser engine (`WebView2`) and zero `.NET`/Python runtime overhead.
 
 ---
 
-## Features / 核心功能
+## Features
 
-- **Live Battery Rings**: Color-coded charge rings (green / amber / red / charging blue / asleep gray) and reading age.
-- **24h & 7d History**: Sparklines on each card, click any device to inspect its 24h / 7d usage chart, drain rate (`%/h`), estimated remaining time, and last-charged timestamp.
-- **30s Unknown Device Scan**: Guided scan wizard to calibrate unrecognized wireless HID devices.
-- **Modular Add-ons (Fault-Isolated)**:
-  - Low-battery desktop alerts (including background monitoring while the fence is rolled up / hidden).
-  - Card customization: rename, icon override, per-device alert threshold, hide/restore, and drag-to-reorder.
-  - Responsive layout density (`auto` / `compact` / `comfortable`) synced with PecoFence light/dark glass themes and `zh-CN` / `en` languages.
-  - Optional host / laptop battery card (automatically hidden on desktop PCs).
-
----
-
-## Local Service & Permissions / 本地服务与权限说明
-
-Because PecoFence plugins run inside a strict WebView2 sandbox without raw USB HID / Bluetooth GATT access, this plugin communicates **only** with the companion headless local service **`PecoBatteryDaemon`** listening on **`http://127.0.0.1:19215`** (loopback only, zero external internet traffic).
-
-- **`local.loopback` (`port 19215`, `PecoBatteryDaemon`)**: Sends read/refresh/scan requests to `PecoBatteryDaemon` on `127.0.0.1:19215` and receives JSON device battery levels, 24h/7d history points, and scan candidates. Nothing leaves your PC.
-- **`notify`**: Displays PecoFence corner notification cards (with optional sound) when a peripheral drops below your low-battery threshold.
-- **`background`**: Allows the lightweight `main.js` observer to continue checking `PecoBatteryDaemon` (`127.0.0.1:19215`) and firing low-battery alerts while the fence is rolled up or hidden.
+- **Native Card Grid (`canvas`)**: Colored circular battery rings, charging indicators, estimated battery life (`drainRatePerHour` / ETA), mini sparklines, and vendor/freshness footers (`RAZER`, `FLYDIGI`, `LOGITECH`, `BLE-GATT`, etc.).
+- **Multi-Protocol Support via `PecoBatteryDaemon` (`C++17` Native)**:
+  - USB 2.4G HID wireless dongles & mice/keyboards/headsets (`Razer`, `Logitech HID++ 2.0`, `Flydigi` gamepads with charging dock exclusion, `DualSense / DS4 / Switch Pro / 8BitDo`, and `Universal Chipset` probes for Telink/Compx/VIA/QMK/PMO).
+  - Windows Bluetooth Classic HFP & BLE GATT (`PecoBleReader.exe` helper).
+  - RawInput (`RID_HEADER`) zero-keylog activity state detection to distinguish idle dongles from active wireless keyboards/mice that do not expose battery bytes.
+- **24h / 7d History Chart**: Click any device card (or select it from the fence menu) to inspect battery drain curves and charging timestamps.
+- **30-Second Probe Wizard**: Click `+` to scan newly toggled or unlisted wireless devices.
+- **Background Low-Battery Alerts**: Fires Windows notifications when online peripheral battery drops to or below your threshold.
 
 ---
 
-## Quick Start / 快速使用
+## Local Loopback Disclosure (`127.0.0.1:19215`)
 
-1. Build and start the headless local collector daemon from the repository root:
-   ```powershell
-   .\scripts\build-daemon.ps1
-   .\scripts\start-daemon.ps1
-   ```
-2. Install or load `plugins/peripheral-battery` in PecoFence (Settings → 小工具), or launch a local test feed with `.\scripts\deploy-local-pecofence.ps1`.
-3. Optionally register silent user-login startup for the daemon via `.\scripts\install-autostart.ps1`.
+This plugin communicates exclusively over local loopback (`http://127.0.0.1:19215`) with the companion native Windows daemon **`PecoBatteryDaemon`** (`PecoBatteryDaemonNative.exe`). No external servers or cloud telemetry are contacted.
+
+- `GET http://127.0.0.1:19215/api/devices` — Fetches current peripheral battery percentages, charging state, connection activity state (`connected` / `asleep` / `active` / `dongle_idle`), ETA, and sparkline arrays.
+- `GET http://127.0.0.1:19215/api/devices/:id/history?range=24h|7d` — Fetches historical battery samples for the selected device.
+- `POST http://127.0.0.1:19215/api/devices/refresh` — Triggers an immediate device rescan.
+- `POST http://127.0.0.1:19215/api/scan/start`, `GET http://127.0.0.1:19215/api/scan/status` — Runs and polls the 30-second passive HID packet probe for unrecognized devices.
 
 ---
 
-## License & Attribution / 开源协议与致谢
+## Running `PecoBatteryDaemon`
 
-- Licensed under the **MIT License**.
-- Protocol concepts, Bluetooth/BLE native readers, and rolling history design are adapted from the MIT-licensed [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub) project.
+1. Build or deploy `PecoBatteryDaemonNative.exe` via `scripts/start-daemon.ps1`.
+2. Verify it is listening on `http://127.0.0.1:19215/api/health`.
+3. Enable **Peripheral Battery** in PecoFence (supports folded `caption` summary and right-click quick device switch).

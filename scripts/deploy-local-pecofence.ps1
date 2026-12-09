@@ -12,15 +12,18 @@ $pluginId = $manifest.id
 $version = $manifest.version
 
 if ($Mode -eq "local-install") {
-    $pecoData = (pecofence-cli paths | ConvertFrom-Json).configDir
+    $cliCmd = Get-Command pecofence-cli -ErrorAction SilentlyContinue
+    $cli = if ($cliCmd) { $cliCmd.Source } else { Join-Path ((Get-AppxPackage *PecoFence*).InstallLocation) "pecofence-cli.exe" }
+    if (-not (Test-Path $cli)) { throw "pecofence-cli.exe not found" }
+    $pecoData = (& $cli paths | ConvertFrom-Json).configDir
     $destBase = Join-Path $pecoData "plugins\$pluginId"
     $destVer = Join-Path $destBase $version
+    if (Test-Path $destVer) { Remove-Item $destVer -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $destVer | Out-Null
     Copy-Item -Path (Join-Path $pluginSrc "*") -Destination $destVer -Recurse -Force
-    Set-Content -Path (Join-Path $destBase "current.txt") -Value $version -NoNewline -Encoding UTF8
-    Write-Host "Synced plugin files to $destVer" -ForegroundColor Green
-    Write-Host "Note: PecoFence reads plugins from its signed store index or local test feed." -ForegroundColor Yellow
-    Write-Host "If it does not appear in Settings -> Widgets automatically, run this script with -Mode test-feed." -ForegroundColor Yellow
+    # Write UTF-8 without BOM so PecoFence host reads exact version folder name
+    [System.IO.File]::WriteAllText((Join-Path $destBase "current.txt"), $version, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Synced plugin files ($version) to $destVer" -ForegroundColor Green
     exit 0
 }
 

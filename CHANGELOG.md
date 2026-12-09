@@ -4,6 +4,42 @@
 
 ---
 
+## [v2.0.0] - 2026-12-09
+
+### 核心架构重构：Light 原生画布 UI + 纯原生 C++17 守护进程（内存降低 > 90%）
+针对桌面 UI 需对齐 Web 卡片网格预览图、同时将常驻内存开销压缩 **90% 以上**的目标，本版本完成全栈架构升级：
+
+1. **内存占用实测对比（降幅超过 90%）**
+   | 维度 | 优化前 (`v1.2.0`: `.NET 6` + `Python`) | 优化后 (`v2.0.0`: `C++17 Native` + `Light QuickJS`) | 降幅 |
+   |---|---|---|---|
+   | **常驻物理内存 (WorkingSet)** | `64.91 MB`（`45.52` + `19.39`） | **`0.42 ~ 2.27 MB`** + `0.23 MB`（QuickJS 沙箱） | **96.15% ~ 99.35%** |
+   | **私有内存 (Private)** | `37.43 MB`（`25.11` + `12.32`） | **`2.94 MB`** + `0.23 MB`（QuickJS 沙箱） | **91.53% ~ 92.15%** |
+   | **常驻重型运行时** | `dotnet.exe` + `python.exe` | **0 个**（纯 Win32 原生二进制） | **彻底消除** |
+
+2. **PecoFence `layer: "light"` 原生画布界面 (`plugins/peripheral-battery/`)**
+   - 彻底告别纯文字流式列表与高内存 WebView2，直接基于 PecoFence `api: 2` `light` 层 (`QuickJS` + 原生 `canvas` + `chart` + `cells`) 还原目标卡片网格预览图（`archive/web-plugin-v1.2.0/` 归档旧版 Web 插件）：
+     - 自适应 1/2/3 列深色/浅色主题圆角卡片网格，支持紧凑/标准/自动密度切换；
+     - 多段矢量线绘制彩色圆环电量弧线（绿/橙/红/充电蓝/活跃紫/休眠灰）与 Sparkline 迷你曲线；
+     - 卡片页脚展示厂商标签与数据新鲜度，顶栏保留状态点与 `+`（30s 未知外设探测）/ `↻`（立即刷新）按钮；
+     - 点击底部设备胶囊按钮或右键菜单秒开 **24h/7d 历史曲线**（原生 `chart`）、隐藏/恢复设备、卷起标题 `caption` 与低电量桌面通知。
+   - **重要部署细节修正**：`scripts/deploy-local-pecofence.ps1` 改用无 BOM UTF-8 写入 `current.txt`（避免 PowerShell 5.1 默认 BOM 导致 PecoFence 拼接路径失败）。
+
+3. **纯原生 Win32 C++17 守护进程 (`daemon-native/`)**
+   - 零 `.NET` 依赖（MSVC 2022 + WinSDK C++17 编译产出 `PecoBatteryDaemonNative.exe`），完整复刻 `v1.2.0` 全部驱动与服务：
+     - `RazerDriver`（90B + BlackShark `PA`/`PI` + MediaTek/Avnera）、`FlydigiDriver`（已过滤 `CD2` 充电底座）、`LogitechHidppDriver`、`ControllersDriver`、`TabledHidDriver`、`UniversalChipsetDriver`（含指数退避 `30s..300s` + PMO/VIA/Rainy75 V2）、`BluetoothClassicProvider` + XInput、`WindowsHidBatteryProvider`、`BleGattProvider`、`HidActivityMonitor`（RawInput `RID_HEADER` 零隐私活跃鉴别）与 WinSock2 本地服务（`127.0.0.1:19215`）。
+   - 配备原生 C++ 单元测试套件（**32 passed, 0 failed**），每轮扫描后主动调用 `SetProcessWorkingSetSize(-1, -1)` 收缩物理工作集。
+
+### 回滚方式 (Rollback)
+如需回退至 `v1.2.0`（`.NET 6` + Web/Python 脚本架构）：
+```powershell
+.\scripts\stop-daemon.ps1
+git checkout v1.2.0
+.\scripts\build-daemon.ps1
+.\scripts\start-daemon.ps1
+```
+
+---
+
 ## [v1.2.0] - 2026-12-09
 
 ### 核心痛点与 GitHub 开源界调研结论

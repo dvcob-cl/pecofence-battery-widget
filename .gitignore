@@ -1,7 +1,11 @@
-# .NET build & publish outputs
+# .NET & Native C++ build outputs
 **/bin/
 **/obj/
 daemon/publish/
+daemon-native/build/
+daemon-native/build.cmd
+**/*.obj
+**/*.exe
 *.user
 *.suo
 *.pdb

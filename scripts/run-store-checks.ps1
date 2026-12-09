@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $pluginDir = Join-Path $root "plugins\peripheral-battery"
+$manifest = Get-Content (Join-Path $pluginDir "plugin.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$layer = [string]$manifest.layer
 $checkCache = Join-Path $env:TEMP "pecofence-store-tools"
 New-Item -ItemType Directory -Force -Path $checkCache | Out-Null
 
@@ -18,7 +20,7 @@ if (-not (Test-Path $agentsMd)) {
     Invoke-WebRequest -Uri "https://raw.githubusercontent.com/DayuanJiang/PecoFence-plugins/main/AGENTS.md" -OutFile $agentsMd -TimeoutSec 10
 }
 
-Write-Host "=== 1. Running PecoFence-plugins tools/check.py ===" -ForegroundColor Cyan
+Write-Host "=== 1. Running PecoFence-plugins tools/check.py (layer=$layer) ===" -ForegroundColor Cyan
 $fakeRepo = Join-Path $checkCache "repo"
 $fakeTools = Join-Path $fakeRepo "tools"
 $fakePlugin = Join-Path $fakeRepo "plugins\peripheral-battery"
@@ -39,6 +41,129 @@ try {
     Pop-Location
 }
 
+if ($layer -eq "light") {
+    Write-Host "`n=== 2. Running Light Layer Static & Sandbox Simulation Checks ===" -ForegroundColor Cyan
+    $mainJsPath = Join-Path $pluginDir "main.js"
+    $sizeBytes = (Get-Item $mainJsPath).Length
+    if ($sizeBytes -gt 200 * 1024) {
+        throw "main.js exceeds 200 KB light-layer limit ($sizeBytes bytes)"
+    }
+    $mainContent = Get-Content $mainJsPath -Raw -Encoding UTF8
+    if ($mainContent -match "\b(document|window|localStorage)\.") {
+        throw "main.js uses Web DOM globals (document/window/localStorage) unavailable in QuickJS light layer"
+    }
+    Write-Host "Static Light-Layer hygiene PASSED (size: $sizeBytes bytes <= 200 KB)." -ForegroundColor Green
+
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($nodeCmd) {
+        $simScript = Join-Path $checkCache "sim_light.js"
+        @"
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[2], 'utf8');
+const handlers = {};
+const views = [];
+let nextTimer = 1;
+const pf = {
+  lang: 'zh-CN',
+  theme: 'dark',
+  fence: { id: 'sim-fence-1234', width: 422, height: 320 },
+  settings: { pollSeconds: 15, lowThreshold: 20, enableNotify: true, notifySound: false, density: 'auto', showHostBattery: true },
+  time: { now: () => Date.now(), format: () => '12:00' },
+  data: { read: async () => null, write: async () => null, remove: async () => null, list: async () => [] },
+  notify: () => {},
+  every: () => nextTimer++,
+  after: () => nextTimer++,
+  cancel: () => {},
+  on: (ev, fn) => { handlers[ev] = handlers[ev] || []; handlers[ev].push(fn); },
+  show: (view) => {
+    if (!view || !Array.isArray(view.rows)) throw new Error('view.rows missing');
+    if (view.rows.length > 300) throw new Error('rows > 300');
+    if (typeof view.caption === 'string' && view.caption.length > 24) throw new Error('caption > 24 chars: ' + view.caption);
+    if (Array.isArray(view.menu) && view.menu.length > 8) throw new Error('menu > 8');
+    let totalSteps = 0;
+    for (const r of view.rows) {
+      if (Array.isArray(r.cells)) {
+        for (const c of r.cells) {
+          if (c.fill !== undefined && typeof c.fill !== 'boolean') {
+            throw new Error('cell.fill must be boolean, got: ' + JSON.stringify(c.fill));
+          }
+        }
+      }
+      if (r.canvas && Array.isArray(r.canvas.draw)) {
+        totalSteps += r.canvas.draw.length;
+        if (r.canvas.draw.length > 1000) throw new Error('canvas.draw > 1000');
+      }
+    }
+    if (totalSteps > 1000) throw new Error('total canvas steps > 1000: ' + totalSteps);
+    views.push({ rows: view.rows.length, steps: totalSteps, caption: view.caption || '' });
+  },
+  http: {
+    get: async (url) => {
+      if (url.includes('/api/devices')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            updatedAt: Date.now(),
+            devices: [
+              { id: 'hid:1532:00b3', name: 'Razer HyperPolling', vendor: 'Razer', kind: 'mouse', transport: '2.4g', capacity: 95, charging: false, status: 'online', readingAgeSec: 1, estimatedMinutesLeft: 1800, sparkline: [98,96,95] },
+              { id: 'hid:1532:0555', name: 'Razer BlackShark V2 Pro', vendor: 'Razer', kind: 'headset', transport: '2.4g', capacity: 18, charging: false, status: 'online', readingAgeSec: 5, estimatedMinutesLeft: 210, sparkline: [25,20,18] },
+              { id: 'hid:37d7:2502', name: 'Flydigi APEX 6', vendor: 'Flydigi', kind: 'controller', transport: '2.4g', capacity: 100, charging: true, status: 'online', readingAgeSec: 0, sparkline: [90,100] },
+              { id: 'hid:36b0:3002', name: 'EVO80 2.4G', vendor: 'RDMCTMZT', kind: 'keyboard', transport: '2.4g', capacity: null, charging: null, status: 'unsupported', connectionState: 'active', readingAgeSec: 2, sparkline: [] }
+            ],
+            hostBattery: null
+          })
+        };
+      }
+      if (url.includes('/history')) {
+        return { status: 200, body: JSON.stringify({ points: [{ t: Date.now() - 3600000, c: 98 }, { t: Date.now(), c: 95 }] }) };
+      }
+      if (url.includes('/api/scan/status')) {
+        return { status: 200, body: JSON.stringify({ active: false, remainingSec: 0, probedDevices: 0, candidates: [] }) };
+      }
+      return { status: 404, body: '{}' };
+    },
+    post: async (url) => {
+      if (url.includes('/api/devices')) {
+        return pf.http.get('/api/devices');
+      }
+      return { status: 200, body: JSON.stringify({ ok: true, sessionId: 'sim', durationSec: 30 }) };
+    }
+  }
+};
+(async () => {
+  vm.runInNewContext(code, { pf, Promise, JSON, Math, String, Number, Array, Object, Date, parseInt, encodeURIComponent, console });
+  for (const fn of (handlers.start || [])) fn();
+  await new Promise(r => setTimeout(r, 40));
+  for (const fn of (handlers.click || [])) fn({ id: 'card:hid:1532:00b3' });
+  await new Promise(r => setTimeout(r, 30));
+  for (const fn of (handlers.click || [])) fn({ id: 'r7d' });
+  await new Promise(r => setTimeout(r, 20));
+  for (const fn of (handlers.click || [])) fn({ id: 'scan' });
+  await new Promise(r => setTimeout(r, 20));
+  for (const fn of (handlers.click || [])) fn({ id: 'scan_start' });
+  await new Promise(r => setTimeout(r, 20));
+  for (const fn of (handlers.click || [])) fn({ id: 'back' });
+  pf.theme = 'light';
+  for (const fn of (handlers.theme || [])) fn('light');
+  pf.lang = 'en';
+  for (const fn of (handlers.lang || [])) fn('en');
+  if (views.length < 4) throw new Error('expected multiple rendered views, got ' + views.length);
+  const last = views[views.length - 1];
+  console.log('LIGHT_SIM_OK views=' + views.length + ' lastSteps=' + last.steps + ' caption=' + JSON.stringify(last.caption));
+})().catch(err => { console.error(err); process.exit(1); });
+"@ | Set-Content -Path $simScript -Encoding UTF8
+        & $nodeCmd.Source $simScript $mainJsPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "Light-layer Node simulation failed!"
+        }
+        Write-Host "Light-Layer QuickJS contract & canvas steps simulation PASSED." -ForegroundColor Green
+    } else {
+        Write-Host "Node.js not found; skipped QuickJS runtime contract simulation." -ForegroundColor Yellow
+    }
+    exit 0
+}
+
 Write-Host "`n=== 2. Checking Playwright availability for web-check.py ===" -ForegroundColor Cyan
 $hasPw = $false
 try {
@@ -55,141 +180,10 @@ if ($hasPw) {
         Pop-Location
     }
 } else {
-    Write-Host "Playwright not installed locally; running static CSP & JS hygiene checks instead." -ForegroundColor Yellow
+    Write-Host "Playwright not installed locally; running static CSP check instead." -ForegroundColor Yellow
     $html = Get-Content (Join-Path $pluginDir "index.html") -Raw -Encoding UTF8
     if ($html -match "(?is)<style\b|\sstyle\s*=|\son[a-z]+\s*=|<script(?![^>]*\bsrc=)[^>]*>\s*\S") {
         throw "Static CSP check failed: inline script/style/handler detected in index.html"
     }
-    Write-Host "Static CSP check PASSED (zero inline script, style, or on* handlers)." -ForegroundColor Green
+    Write-Host "Static CSP check PASSED." -ForegroundColor Green
 }
-
-Write-Host "`n=== 3. Running Headless Edge Feature-Isolation & Circuit-Breaker Checks ===" -ForegroundColor Cyan
-$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-if (-not (Test-Path $edge)) {
-    Write-Host "Edge not found; skipping headless UI isolation check." -ForegroundColor Yellow
-    exit 0
-}
-
-$isoDir = Join-Path $checkCache "isolation"
-New-Item -ItemType Directory -Force -Path $isoDir | Out-Null
-$pluginUriBase = "file:///" + $pluginDir.Replace("\", "/")
-$mockJs = Join-Path $isoDir "mock.js"
-@"
-window.__uncaughtErrors = [];
-window.addEventListener("error", function (e) { window.__uncaughtErrors.push(e.message || String(e)); });
-window.pf = {
-  lang: "zh-CN",
-  theme: "dark",
-  fence: { id: "iso-fence", width: 420, height: 320 },
-  settings: { pollSeconds: 60, lowThreshold: 20, enableNotify: true, enablePersonalize: true, density: "auto", showHostBattery: true },
-  on: function () {},
-  http: {
-    get: async function (url) {
-      if (url.indexOf("/api/devices") >= 0) {
-        return {
-          status: 200,
-          body: JSON.stringify({
-            updatedAt: Date.now(),
-            devices: [
-              { id: "hid:1532:00b3", name: "Razer Mouse", vendor: "Razer", kind: "mouse", transport: "2.4g", driver: "razer", capacity: 97, charging: false, status: "online", readingAgeSec: 2, sparkline: [98,97] }
-            ],
-            hostBattery: null
-          })
-        };
-      }
-      return { status: 404, body: "{}" };
-    },
-    post: async function () { return { status: 200, body: "{}" }; }
-  },
-  data: { read: async function () { return null; }, write: async function () {} },
-  notify: async function () {}
-};
-"@ | Set-Content -Path $mockJs -Encoding UTF8
-
-# 3A: 纯主体运行（完全剥离所有 features/*.js 与 main.js）
-$coreOnlyHtml = Join-Path $isoDir "core_only.html"
-@"
-<!DOCTYPE html>
-<html><head><meta charset="utf-8" /><link rel="stylesheet" href="$pluginUriBase/styles/base.css" /></head>
-<body class="theme-dark">
-  <div id="app" class="app-shell">
-    <header class="topbar"><div class="topbar-left"><span class="status-dot" id="daemon-dot"></span><span class="topbar-title" id="topbar-title"></span><span class="topbar-meta" id="topbar-meta"></span></div><div class="topbar-actions" id="topbar-actions"><button type="button" class="icon-btn" id="btn-scan">+</button><button type="button" class="icon-btn" id="btn-refresh">R</button></div></header>
-    <main id="main-content" class="main-content"><div id="offline-banner" class="offline-card hidden"></div><div id="cards-grid" class="cards-grid"></div><section id="detail-panel" class="detail-panel hidden"></section><section id="scan-panel" class="scan-panel hidden"></section></main>
-    <div id="modal-backdrop" class="modal-backdrop hidden"><div id="modal-box" class="modal-box"></div></div>
-  </div>
-  <div id="iso-report"></div>
-  <script src="mock.js"></script>
-  <script src="$pluginUriBase/core/i18n.js"></script>
-  <script src="$pluginUriBase/core/module-registry.js"></script>
-  <script src="$pluginUriBase/core/api-client.js"></script>
-  <script src="$pluginUriBase/core/store.js"></script>
-  <script src="$pluginUriBase/core/charts.js"></script>
-  <script src="$pluginUriBase/core/scan-wizard.js"></script>
-  <script src="$pluginUriBase/core/dashboard.js"></script>
-  <script>
-    setTimeout(function () {
-      var cards = document.querySelectorAll("#cards-grid .device-card").length;
-      document.getElementById("iso-report").textContent = "CORE_ONLY_CARDS=" + cards + ";ERRORS=" + window.__uncaughtErrors.length;
-    }, 600);
-  </script>
-</body></html>
-"@ | Set-Content -Path $coreOnlyHtml -Encoding UTF8
-
-$prevEap = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-$dom1 = & $edge --headless --disable-gpu --disable-extensions --log-level=3 --virtual-time-budget=1800 --dump-dom ("file:///" + $coreOnlyHtml.Replace("\", "/")) 2>$null | Out-String
-$ErrorActionPreference = $prevEap
-if ($dom1 -notmatch "CORE_ONLY_CARDS=1;ERRORS=0") {
-    throw "Core-only isolation check failed! Output snippet: $($dom1.Substring([Math]::Max(0, $dom1.Length - 400)))"
-}
-Write-Host "Isolation Check A (zero feature modules loaded): PASS (CORE_ONLY_CARDS=1, ERRORS=0)" -ForegroundColor Green
-
-# 3B: 注入故意抛错附加模块，验证 3 次触发后自动熔断 (degraded=true) 且主体仍正常工作
-$faultHtml = Join-Path $isoDir "fault_breaker.html"
-@"
-<!DOCTYPE html>
-<html><head><meta charset="utf-8" /><link rel="stylesheet" href="$pluginUriBase/styles/base.css" /></head>
-<body class="theme-dark">
-  <div id="app" class="app-shell">
-    <header class="topbar"><div class="topbar-left"><span class="status-dot" id="daemon-dot"></span><span class="topbar-title" id="topbar-title"></span><span class="topbar-meta" id="topbar-meta"></span></div><div class="topbar-actions" id="topbar-actions"><button type="button" class="icon-btn" id="btn-scan">+</button><button type="button" class="icon-btn" id="btn-refresh">R</button></div></header>
-    <main id="main-content" class="main-content"><div id="offline-banner" class="offline-card hidden"></div><div id="cards-grid" class="cards-grid"></div><section id="detail-panel" class="detail-panel hidden"></section><section id="scan-panel" class="scan-panel hidden"></section></main>
-    <div id="modal-backdrop" class="modal-backdrop hidden"><div id="modal-box" class="modal-box"></div></div>
-  </div>
-  <div id="iso-report"></div>
-  <script src="mock.js"></script>
-  <script src="$pluginUriBase/core/i18n.js"></script>
-  <script src="$pluginUriBase/core/module-registry.js"></script>
-  <script src="$pluginUriBase/core/api-client.js"></script>
-  <script src="$pluginUriBase/core/store.js"></script>
-  <script src="$pluginUriBase/core/charts.js"></script>
-  <script src="$pluginUriBase/core/scan-wizard.js"></script>
-  <script>
-    window.PecoBatteryFeatures.register("faulty-test-addon", function () {
-      return {
-        transformDevices: function () { throw new Error("simulated failure"); }
-      };
-    });
-  </script>
-  <script src="$pluginUriBase/features/responsive-layout.js"></script>
-  <script src="$pluginUriBase/core/dashboard.js"></script>
-  <script>
-    setTimeout(function () {
-      window.PecoBatteryFeatures.runTransform("transformDevices", []);
-      window.PecoBatteryFeatures.runTransform("transformDevices", []);
-      window.PecoBatteryFeatures.runTransform("transformDevices", []);
-      var st = window.PecoBatteryFeatures.getStatus().find(function (m) { return m.name === "faulty-test-addon"; });
-      var cards = document.querySelectorAll("#cards-grid .device-card").length;
-      document.getElementById("iso-report").textContent = "FAULT_CARDS=" + cards + ";DEGRADED=" + (st && st.degraded) + ";ERRORS=" + window.__uncaughtErrors.length;
-    }, 600);
-  </script>
-</body></html>
-"@ | Set-Content -Path $faultHtml -Encoding UTF8
-
-$prevEap2 = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-$dom2 = & $edge --headless --disable-gpu --disable-extensions --log-level=3 --virtual-time-budget=1800 --dump-dom ("file:///" + $faultHtml.Replace("\", "/")) 2>$null | Out-String
-$ErrorActionPreference = $prevEap2
-if ($dom2 -notmatch "FAULT_CARDS=1;DEGRADED=true;ERRORS=0") {
-    throw "Circuit-breaker isolation check failed! Output snippet: $($dom2.Substring([Math]::Max(0, $dom2.Length - 400)))"
-}
-Write-Host "Isolation Check B (faulty addon circuit breaker): PASS (FAULT_CARDS=1, DEGRADED=true, ERRORS=0)" -ForegroundColor Green

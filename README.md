@@ -1,11 +1,11 @@
 # pecofence-battery-widget
 
-基于开源项目 [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub)（MIT 协议）打造的 **PecoFence (0.5.5+)** 桌面外设实时电量监控方案。
+基于开源项目 [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub)（MIT 协议）打造的 **PecoFence (0.5.5+)** 桌面外设实时电量监控方案（`v2.0.0` 原生超轻量架构）。
 
-包含三大组件：
-1. **无界面本地采集守护服务 (`daemon/`)**：基于 C# / .NET 6，无系统托盘占位，仅监听 `http://127.0.0.1:19215`，支持 Windows 蓝牙 Classic、BLE GATT (`0x180F`/`0x2A19`)、XInput 与主流 2.4G 无线 HID 外设协议（Razer、Flydigi、Logitech HID++、DualSense/DS4/Switch/8BitDo 等）及未知设备 30 秒扫描校准向导。
-2. **PecoFence `api: 2` Web 商店规范插件 (`plugins/peripheral-battery/`)**：1:1 复刻 Battery Hub 仪表盘（彩色电量环、迷你 Sparkline、24h/7d 历史曲线、耗电速率与预计续航、休眠判定），严格满足 `DayuanJiang/PecoFence-plugins` 官方审核与 CSP 规范，附加模块采用 `SafeFeatureRegistry` 故障隔离架构。
-3. **主桌面流式脚本围栏 (`scripts/pecofence-battery-widget.py`)**：符合 PecoFence `streamable` 规范，可直接通过「用自己的脚本」功能挂载到正式桌面实时监控。
+核心特点：
+1. **纯原生 Win32 C++17 本地采集守护服务 (`daemon-native/`)**：零 `.NET`/Python 运行时依赖，无托盘占位，仅监听 `http://127.0.0.1:19215`，支持蓝牙 Classic、BLE GATT (`0x180F`/`0x2A19`)、XInput、Windows HID Battery、RawInput 零隐私键鼠活跃鉴别与 Razer / Flydigi / Logitech HID++ / DualSense / Switch / 通用芯片协议族。常驻物理内存仅 **0.42~2.27 MB**（Private **2.94 MB**），相比旧架构降低 **90%+**。
+2. **PecoFence `api: 2` Light 层原生画布插件 (`plugins/peripheral-battery/`)**：直接运行在 PecoFence 内置 QuickJS 沙箱（仅 `~0.23 MB`），使用原生 `canvas`、`cells`、`chart`、`caption` 绘制卡片网格、彩色圆环电量条、迷你 Sparkline 折线、厂商/新鲜度页脚与 **24h/7d 历史曲线**、**30 秒扫描向导**与低电量提醒。严格通过 `DayuanJiang/PecoFence-plugins` 的 `tools/check.py` 校验。
+3. **历史 Web 插件与 Python 脚本归档兼容**：`v1.2.0` 的 Web 插件完整保存在 `archive/web-plugin-v1.2.0/`，`daemon/`（.NET 6）与 `scripts/pecofence-battery-widget.py` 也保留用于兼容性对照或随时通过 `git checkout v1.2.0` 回滚。
 
 ---
 
@@ -13,22 +13,17 @@
 
 ```text
 .
-├── daemon/                         # C# (.NET 6) 本地采集守护进程与单元测试
-│   ├── PecoBatteryDaemon.sln
-│   ├── src/PecoBatteryDaemon/      # 原生 HID/CfgMgr32/XInput/BLE 采集与 HTTP 服务
-│   └── tests/PecoBatteryDaemon.Tests/
+├── daemon-native/                  # C++17 原生 Win32 本地采集守护进程与 32 项单元测试
+│   ├── src/                        # types / hid_native / drivers / providers / coordinator / http_server / main
+│   └── tests/                      # 原生 C++ 单元测试套件
 ├── plugins/
-│   └── peripheral-battery/         # PecoFence api: 2 Web 插件（可直接用于插件商店 PR）
-├── scripts/                        # 构建、启停、开机自启、校验与主桌面流式脚本
-│   ├── build-daemon.ps1
-│   ├── start-daemon.ps1
-│   ├── stop-daemon.ps1
-│   ├── install-autostart.ps1
-│   ├── uninstall-autostart.ps1
-│   ├── deploy-local-pecofence.ps1
-│   ├── run-store-checks.ps1
-│   └── pecofence-battery-widget.py
+│   └── peripheral-battery/         # PecoFence api: 2 Light 层原生画布插件（可直接用于插件商店 PR）
+├── archive/
+│   └── web-plugin-v1.2.0/          # v1.2.0 WebView2 插件归档备份
+├── daemon/                         # 历史 .NET 6 本地守护进程（已由 daemon-native/ 替代）
+├── scripts/                        # 原生构建、启停、开机自启、本地部署与商店合规校验脚本
 ├── docs/                           # 详细架构、协议 API 与审核合规文档
+├── CHANGELOG.md                    # 语义化版本变更与实测内存记录
 └── PROJECT_MEMORY.md               # 项目上下文记忆与技术决策索引
 ```
 
@@ -36,29 +31,34 @@
 
 ## 快速开始
 
-### 1. 构建并启动本地采集守护进程
+### 1. 编译并启动原生 C++ 守护进程
 
-在 PowerShell 中执行（如遇执行策略拦截，可先执行 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`）：
+需要已安装 Visual Studio 2022 BuildTools (C++ x64) 与 Windows SDK。在 PowerShell 中执行：
 
 ```powershell
 .\scripts\build-daemon.ps1
 .\scripts\start-daemon.ps1
 ```
 
-验证采集服务在线：
+运行原生单元测试并验证本地接口：
 
 ```powershell
+& "$env:LOCALAPPDATA\PecoBatteryDaemon\PecoBatteryDaemonNativeTests.exe"
 curl.exe --noproxy "*" http://127.0.0.1:19215/api/devices
 ```
 
-> 可选：运行 `.\scripts\install-autostart.ps1` 注册 Windows 计划任务，实现登录自动静默启动。
+> 可选：运行 `.\scripts\install-autostart.ps1` 注册静默登录启动项。
 
-### 2. 在 PecoFence 正式桌面直接使用（脚本围栏）
-
-使用 `pecofence-cli` 创建流式脚本围栏，或在 PecoFence「用自己的脚本」中选择 `scripts/pecofence-battery-widget.py`：
+### 2. 部署到 PecoFence 本地插件目录并启用
 
 ```powershell
-pecofence-cli fence create --title "外设电量监控" --script "E:\AI\AI_Work\PeccoFenceMod\scripts\pecofence-battery-widget.py"
+.\scripts\deploy-local-pecofence.ps1 -Mode local-install
+```
+
+部署后重启一次 PecoFence，并在插件列表或通过 `pecofence-cli` 将目标围栏绑定为 `plugin:peripheral-battery`：
+
+```powershell
+pecofence-cli fence set <FENCE_ID> scriptPath "plugin:peripheral-battery" --string
 ```
 
 ### 3. 运行官方插件商店合规校验

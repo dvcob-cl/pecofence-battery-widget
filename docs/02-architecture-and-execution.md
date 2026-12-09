@@ -3,20 +3,23 @@
 ## 1. 整体数据流与职责边界
 
 ```text
-[USB HID / 2.4G Dongles] ──(Win32 hid.dll 共享读写)──┐
-[Bluetooth Classic / XInput] ─(CfgMgr32 / XInput1_4)──┼─> [DeviceCoordinator] ─> [state.json]
-[BLE GATT 0x180F/0x2A19] ────(PecoBleReader.exe)──────┤           │
-[ACPI Host Battery] ─────────(GetSystemPowerStatus)───┘           ▼
-                                                       [LocalHttpServer]
-                                                     http://127.0.0.1:19215
-                                                                  ▲
-                                          pf.http (local.loopback)│
-                                                                  ▼
-                                           [PecoFence WebView2 插件 (api: 2)]
-                                            ├─ core/*      (零依赖核心主体)
-                                            ├─ features/*  (SafeFeatureRegistry 沙箱)
-                                            └─ main.js     (可选 QuickJS 折叠态告警)
+[USB HID / 2.4G Dongles] ──(Win32 SetupDi + hid.dll)──┐
+[Bluetooth Classic / XInput] ─(CfgMgr32 / XInput1_4)────┼─> [C++17 DeviceCoordinator] ─> [state.json]
+[BLE GATT 0x180F/0x2A19] ────(PecoBleReader.exe)────────┤            │
+[RawInput RID_HEADER / ACPI] ─(零隐私输入活跃/电池)──────┘            ▼
+                                                        [WinSock2 LocalHttpServer]
+                                                          http://127.0.0.1:19215
+                                                                     ▲
+                                            pf.http (local.loopback) │
+                                                                     ▼
+                                            [PecoFence Light QuickJS 插件 (api: 2)]
+                                             ├─ canvas  (多段电量圆环 / 卡片网格 / Sparkline)
+                                             ├─ chart   (24h/7d 历史曲线)
+                                             ├─ cells   (顶栏 +/↻ 与底部详情切换胶囊)
+                                             └─ menu / caption / FeatureRegistry (低电通知)
 ```
+
+> 注：`v1.2.0` 时代的 `.NET 6` + WebView2 架构仍完整保留在 `daemon/` 与 `archive/web-plugin-v1.2.0/`。
 
 ---
 
@@ -58,3 +61,7 @@
    - `HidDriverManager` 支持同一设备按候选驱动顺序探测并缓存命中驱动；未匹配白名单的无线键鼠通过 `IsLikelyWirelessPeripheral` 兜底发现，但严格要求具备标准输入接口或明确耳机节点（彻底排除 `Flydigi CD2` 等纯充电底座）。
    - `DeviceCoordinator.ResolveEffectiveStatus` 严格区分 `IsConfirmedOff` 与「协议无应答」，避免未曾上报过电量的设备伪装成 `asleep`，统一归口为 `unsupported`，并对已读出过的鼠键提供 120s 小憩宽限期（`NapGraceMs`）。
    - `HidActivityMonitor` 仅读取 Win32 Raw Input `RID_HEADER.hDevice`（零键码/零隐私采集），产出 `connectionState: active | dongle_idle`，精准鉴别「真正在打字使用的键盘（2.4G不报电量）」与「仅插着空闲接收器」。
+6. **v2.0.0 C++17 原生重构与 PecoFence Light 层避坑要点**：
+   - **`NOMINMAX` 与头文件包含顺序**：`http_server.hpp` 中 `<winsock2.h>` 若早于 `types.hpp` 引入 `<windows.h>` 会触发 Windows `min/max` 宏污染 `std::max`；通过编译选项 `/DNOMINMAX` 并在头文件顶部显式 `#define NOMINMAX` + `#undef min/max` 彻底消除。
+   - **UTF-8 无 BOM `current.txt`**：PowerShell 5.1 默认 `-Encoding UTF8` 会写入 3 字节 `EF BB BF` BOM，导致 PecoFence Light 宿主拼接路径 `\u{FEFF}2.0.0\plugin.json` 静默跳过加载；`deploy-local-pecofence.ps1` 已改用 `[System.IO.File]::WriteAllText(..., UTF8Encoding($false))`。
+   - **Light 层 `cells` 与 `canvas` 严格类型约束**：`cells.fill` 仅接受布尔 `true`（占满剩余宽度），传入颜色字符串会被宿主丢弃；`cell.icon` 若与 `text` 共存会替代文本仅显示图标；多段直线近似圆弧时按设备数量动态分配 `12..22` 段，确保总 `canvas.draw` 步数远低于 `1000` 步上限。
