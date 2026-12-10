@@ -4,6 +4,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -29,10 +30,11 @@ KIND_ICONS = {
 
 state_lock = threading.Lock()
 wake_event = threading.Event()
-show_asleep = True
+show_asleep = False
 selected_id = None
 force_refresh_flag = False
 last_rendered = None
+last_autostart_attempt = 0.0
 
 
 def http_json(method, path):
@@ -261,6 +263,40 @@ def emit_screen(lines):
     sys.stdout.flush()
 
 
+def try_autostart_daemon():
+    global last_autostart_attempt
+    now = time.time()
+    if now - last_autostart_attempt < 30.0:
+        return False
+    last_autostart_attempt = now
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.dirname(script_dir)
+    candidates = [
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "PecoBatteryDaemon", "PecoBatteryDaemonNative.exe"),
+        os.path.join(repo_root, "daemon-native", "build", "PecoBatteryDaemonNative.exe"),
+    ]
+    exe_path = next((p for p in candidates if p and os.path.isfile(p)), None)
+    if not exe_path:
+        return False
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    try:
+        subprocess.Popen([exe_path, "--port", "19215", "--interval", "15"],
+                         creationflags=flags, close_fds=True)
+    except Exception:
+        return False
+
+    for _ in range(12):
+        time.sleep(0.25)
+        try:
+            http_json("GET", "/api/health")
+            return True
+        except Exception:
+            pass
+    return False
+
+
 def main():
     global force_refresh_flag
     # 仅在流式常驻时启动 stdin 监听线程
@@ -282,13 +318,22 @@ def main():
                 data = http_json("GET", "/api/devices")
             lines = build_lines(data, cur_detail, cur_asleep)
         except Exception as exc:
-            lines = [
-                "本地采集服务未运行 (127.0.0.1:19215) | icon=⚠️ color=red",
-                "请先运行 scripts/start-daemon.ps1 启动守护服务 | color=gray",
-                f"原因: {safe_tip(str(exc))} | color=gray",
-                "---",
-                "重新连接 | action=refresh icon=🔄 color=blue",
-            ]
+            recovered = try_autostart_daemon()
+            if recovered:
+                try:
+                    data = http_json("GET", "/api/devices")
+                    lines = build_lines(data, cur_detail, cur_asleep)
+                except Exception as exc2:
+                    exc = exc2
+                    recovered = False
+            if not recovered:
+                lines = [
+                    "本地采集服务未运行 (127.0.0.1:19215) | icon=⚠️ color=red",
+                    "正在尝试自动拉起 PecoBatteryDaemonNative.exe，请稍后重试 | color=gray",
+                    f"原因: {safe_tip(str(exc))} | color=gray",
+                    "---",
+                    "重新连接 | action=refresh icon=🔄 color=blue",
+                ]
 
         emit_screen(lines)
         if once_mode:

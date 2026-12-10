@@ -35,7 +35,7 @@ $cmdPath = Join-Path $buildDir "compile.cmd"
 $bat = @"
 @echo off
 call "$vcvars" >nul
-cl /nologo /std:c++17 $optFlag /EHsc /utf-8 /DNOMINMAX /D_WIN32_WINNT=0x0A00 /I "$srcDir" /Fe:"$exeOut" /Fo:"$buildDir\\" "$mainCpp" ws2_32.lib setupapi.lib hid.lib cfgmgr32.lib user32.lib ole32.lib oleaut32.lib advapi32.lib
+cl /nologo /std:c++17 $optFlag /EHsc /utf-8 /DNOMINMAX /D_WIN32_WINNT=0x0A00 /I "$srcDir" /Fe:"$exeOut" /Fo:"$buildDir\\" "$mainCpp" ws2_32.lib setupapi.lib hid.lib cfgmgr32.lib user32.lib ole32.lib oleaut32.lib advapi32.lib /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 $optFlag /EHsc /utf-8 /DNOMINMAX /D_WIN32_WINNT=0x0A00 /I "$srcDir" /Fe:"$testOut" /Fo:"$buildDir\\" "$testsCpp" setupapi.lib hid.lib cfgmgr32.lib user32.lib ole32.lib oleaut32.lib advapi32.lib
 "@

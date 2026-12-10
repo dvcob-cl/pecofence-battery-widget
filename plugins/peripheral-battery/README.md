@@ -2,36 +2,38 @@
 
 Real-time battery dashboard for wireless peripherals (mice, keyboards, headsets, and game controllers) rendered natively inside PecoFence's `light` layer (`canvas` + `chart` + `cells`).
 
-> **Companion Daemon Required**: Install and run `PecoBatteryDaemonNative.exe` on your PC so this plugin can read USB 2.4G HID, Bluetooth Classic, BLE GATT, and XInput battery telemetry locally.
-> Download & source code: https://github.com/dvcob-cl/pecofence-battery-widget/releases
+> **Companion Daemon**: Download and run `PecoBatteryDaemonNative.exe` once from [GitHub Releases](https://github.com/dvcob-cl/pecofence-battery-widget/releases/latest). It installs itself into `%LOCALAPPDATA%\PecoBatteryDaemon\`, registers silent login autostart (`HKCU\...\Run`), and stays headless on `127.0.0.1:19215`.
 
 ---
 
-## What It Does
+## Features (`v2.0.1`)
 
 - **Native Card Grid (`canvas`)**: Colored circular battery rings, charging status, estimated remaining runtime, mini sparklines, and vendor/freshness footers.
-- **24h / 7d History Chart**: Click any device card pill (or select it from the fence menu) to view battery discharge curves and last full-charge timestamps.
-- **30-Second Probe Wizard**: Click `+` to scan newly toggled or unrecognized wireless HID devices.
-- **Low-Battery Alerts**: Sends desktop notifications when an online peripheral drops to or below your threshold.
+- **Hover-Only Controls & Borderless Look**: By default (`hoverControls`), the top status bar and bottom switcher pills appear only when hovering over the fence. Pair with PecoFence fence options **Background Opacity = Transparent** and **Title Bar = Show on hover** to display floating peripheral cards with a clean desktop background.
+- **Hide Asleep Peripherals**: By default (`hideAsleep`), sleeping or idle devices stay hidden until they reconnect or wake up (toggle preview anytime via the fence menu).
+- **24h / 7d History Chart & 30s Probe Wizard**: Click any device pill (or use the fence menu) to inspect battery drain curves, or click `+` to scan unrecognized wireless HID devices.
+- **Low-Battery Alerts & Graceful Fallback**: Sends Windows notifications when an online peripheral drops below your threshold, and falls back to `pf.sys.battery()` on laptops if the daemon is not running yet.
 
 ## Permissions & Privacy Disclosure
 
 - **`local.loopback` (`127.0.0.1:19215`, app `PecoBatteryDaemon`)**:
-  - `GET http://127.0.0.1:19215/api/devices` — Reads current peripheral battery percentages, charging state, connection state, ETA, and sparkline points.
-  - `GET http://127.0.0.1:19215/api/devices/:id/history?range=24h|7d` — Reads historical battery samples for the selected device.
-  - `POST http://127.0.0.1:19215/api/devices/refresh` — Triggers an immediate device rescan when you click refresh.
-  - `POST http://127.0.0.1:19215/api/scan/start` & `GET http://127.0.0.1:19215/api/scan/status` — Starts and polls the 30-second passive HID packet probe for unlisted devices.
-  - All data stays strictly on this computer; no external servers or telemetry endpoints are contacted.
-- **`notify`**: Displays Windows notifications (with optional sound) when a wireless peripheral reaches low battery.
-- **`background`**: Keeps low-battery monitoring active when the desktop fence is rolled up or hidden.
+  - `GET http://127.0.0.1:19215/api/devices` — Reads peripheral battery levels, charging state, connection state, ETA, and sparklines.
+  - `GET http://127.0.0.1:19215/api/devices/:id/history?range=24h|7d` — Reads 24h/7d history samples for a selected device.
+  - `POST http://127.0.0.1:19215/api/devices/refresh` — Triggers an immediate device rescan on click.
+  - `POST http://127.0.0.1:19215/api/scan/start` & `GET http://127.0.0.1:19215/api/scan/status` — Starts and polls the 30-second passive HID packet probe.
+  - All telemetry stays strictly on this computer; no data leaves localhost.
+- **`links` (`github.com`)**: Only opens `https://github.com/dvcob-cl/pecofence-battery-widget/releases/latest` in your browser when you explicitly click the "Download Collector" button on the offline card.
+- **`notify`**: Displays Windows low-battery notifications (with optional sound).
+- **`background`**: Keeps low-battery checks active when the fence is rolled up or hidden.
 
 ---
 
-在桌面栅栏中以 PecoFence 原生 `light` 画布实时显示无线外设电量（鼠标、键盘、耳机、手柄），支持彩色圆环电量、Sparkline 趋势线、24h/7 天历史曲线、30 秒未知设备探测与低电量提醒。
+在桌面栅栏中以 PecoFence 原生 `light` 画布实时监控无线外设电量（鼠标、键盘、耳机、手柄），支持彩色圆环电量、Sparkline 趋势线、24h/7 天历史曲线、30 秒探测向导与低电量提醒。
 
-- **配套本地采集程序**：本插件需配合电脑本地运行的 `PecoBatteryDaemonNative.exe`（仅监听本机回环 `127.0.0.1:19215`），可在开源仓库下载或源码编译：https://github.com/dvcob-cl/pecofence-battery-widget/releases
+- **悬停显示控制栏 & 无背景悬浮卡片**：默认仅在鼠标悬停时显示顶栏与快捷切换栏，移开鼠标仅保留外设卡片；配合 PecoFence 栅栏选项中的「背景透明度：全透明」与「标题栏：悬停时显示」，可实现移开鼠标后全透明隐藏背景、仅悬浮显示外设卡片的效果。
+- **自动隐藏休眠外设**：默认自动隐藏处于休眠或仅接收器待机的外设卡片，待机设备重新连入唤醒后会自动恢复显示（也可在右键菜单临时切换显示休眠设备）。
+- **零门槛自启**：在离线提示卡片点击「下载采集服务」或从 https://github.com/dvcob-cl/pecofence-battery-widget/releases/latest 获取 `PecoBatteryDaemonNative.exe` 并运行一次，程序会自动驻留 `127.0.0.1:19215` 并配置当前用户登录自启；笔记本电脑在未启动采集服务时也会降级展示本机电池。
 - **权限说明**：
-  - `local.loopback`（端口 `19215`，`PecoBatteryDaemon`）：仅与本机 `http://127.0.0.1:19215` 通信，读取外设电量快照（`/api/devices`）、24h/7d 历史曲线（`/api/devices/:id/history`）、触发刷新（`/api/devices/refresh`）及 30 秒设备探测（`/api/scan/start`、`/api/scan/status`），任何数据不离开本机，也不连接任何公网服务器。
-  - `notify`：当外设电量低于设定阈值时弹出低电量桌面提醒。
-  - `background`：栅栏收起或隐藏时仍保留后台低电量检测。
-- **使用方式**：启动 `PecoBatteryDaemonNative.exe` 后点击栅栏或等待自动刷新即可显示；若守护进程离线，点击提示行即可重试连接。
+  - `local.loopback`（端口 `19215`，`PecoBatteryDaemon`）：仅访问本机 `http://127.0.0.1:19215` 的 `/api/devices`、`/api/devices/:id/history`、`/api/devices/refresh`、`/api/scan/start` 与 `/api/scan/status`，不连接任何外部数据服务器。
+  - `links`（`github.com`）：仅在您主动点击离线卡片的「下载采集服务」按钮时打开上述 GitHub Releases 下载页面。
+  - `notify`：低电量桌面提醒；`background`：折叠或隐藏状态下保持后台低电检测。

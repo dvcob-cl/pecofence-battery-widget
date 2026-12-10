@@ -141,7 +141,7 @@ class LocalHttpServer {
 
         if (method == "GET" && path == "/api/health") {
             int64_t up = NowUnixMs() / 1000 - _startedAtSec;
-            std::string json = "{\"ok\":true,\"version\":\"2.0.0\",\"runtime\":\"native-cpp\",\"port\":" + std::to_string(_port) +
+            std::string json = "{\"ok\":true,\"version\":\"2.0.1\",\"runtime\":\"native-cpp\",\"port\":" + std::to_string(_port) +
                                ",\"uptimeSec\":" + std::to_string(std::max<int64_t>(0, up)) +
                                ",\"providers\":[\"bluetooth-classic-xinput\",\"ble-gatt\",\"windows-hid-battery\",\"hid-drivers\",\"raw-input-activity\",\"host-battery\"]}";
             SendResponse(client, 200, json);

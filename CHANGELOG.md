@@ -4,6 +4,29 @@
 
 ---
 
+## [v2.0.1] - 2026-12-10
+
+### 优化内容 (Added & Changed)
+1. **悬停显示背景与控制栏，移开仅保留外设卡片**
+   - Light 插件新增 `hoverControls`（默认开启），结合 PecoFence 围栏 `enter` / `leave` 事件与 1 秒防抖：鼠标移开时自动隐藏顶栏与底部设备切换胶囊，仅展示纯外设卡片 `canvas`；配合 PecoFence 栅栏 `opacity: transparent` + `transparentOnHover: false` + `titleOnHover: hover`，移开后整窗透明无背景，悬停时浮现玻璃背景、标题栏与操作按钮。
+2. **默认隐藏休眠或待机外设卡片，连入后自动显示**
+   - Light 插件新增 `hideAsleep`（默认开启），[scripts/pecofence-battery-widget.py](scripts/pecofence-battery-widget.py) 亦同步默认 `show_asleep = False`；所有处于 `asleep` / `dongle_idle` / `offline` 的外设默认自动隐藏，一旦开机或唤醒连入即自动浮现卡片；右键菜单或空态提示支持随时临时展开预览。
+3. **解决新用户开机「守护进程未连接」问题**
+   - **原生守护进程无黑框 + 首次运行自动注册自启**：`PecoBatteryDaemonNative.exe` 改用 `/SUBSYSTEM:WINDOWS` 链接（命令行带 `--once` / `--list-hid` 时仍可管道或附着输出），首次直接运行会自动复制到 `%LOCALAPPDATA%\PecoBatteryDaemon\PecoBatteryDaemonNative.exe` 并注册 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PecoBatteryDaemon` 登录自启（支持 `--no-autostart` / `--uninstall-autostart`）。
+   - **插件侧自愈与无缝降级**：Light 插件开机首轮请求失败会在 6 秒后自动静默重试，未运行守护进程时提供一键打开 `GitHub Releases` 下载按钮与重试按钮，并在笔记本电脑上通过 `pf.sys.battery()` 降级显示本机电池；流式脚本围栏 [scripts/pecofence-battery-widget.py](scripts/pecofence-battery-widget.py) 离线时也会自动无窗口拉起 `PecoBatteryDaemonNative.exe`。
+   - **实测运行指标**：`PecoBatteryDaemonNative.exe`（`version: 2.0.1`）静默期 WorkingSet **`0.41 MB`**（热态 `2.40 MB`）、Private **`2.63~2.91 MB`**，32 项单元测试与 `tools/check.py` 全部通过。
+
+### 回滚方式 (Rollback)
+如需回退至 `v2.0.0`：
+```powershell
+.\scripts\stop-daemon.ps1
+git checkout v2.0.0
+.\scripts\build-daemon.ps1
+.\scripts\start-daemon.ps1
+```
+
+---
+
 ## [v2.0.0] - 2026-12-09
 
 ### 核心架构重构：Light 原生画布 UI + 纯原生 C++17 守护进程（内存降低 > 90%）

@@ -9,12 +9,16 @@ if (-not (Test-Path $exePath)) {
     & (Join-Path $PSScriptRoot "build-daemon.ps1")
 }
 
-$startupDir = [Environment]::GetFolderPath("Startup")
-$vbsPath = Join-Path $startupDir "PecoBatteryDaemon.vbs"
+$runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+if (-not (Test-Path $runKey)) {
+    New-Item -Path $runKey -Force | Out-Null
+}
+$cmdValue = "`"$exePath`" --port $Port --interval $Interval"
+Set-ItemProperty -Path $runKey -Name "PecoBatteryDaemon" -Value $cmdValue
 
-$vbsContent = @"
-Set WshShell = CreateObject("WScript.Shell")
-WshShell.Run """$exePath"" --port $Port --interval $Interval", 0, False
-"@
-Set-Content -Path $vbsPath -Value $vbsContent -Encoding ASCII
-Write-Host "Registered silent user-login startup: $vbsPath ($exePath)" -ForegroundColor Green
+$legacyVbs = Join-Path ([Environment]::GetFolderPath("Startup")) "PecoBatteryDaemon.vbs"
+if (Test-Path $legacyVbs) {
+    Remove-Item $legacyVbs -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host "Registered silent user-login startup in HKCU Run: $cmdValue" -ForegroundColor Green

@@ -1,10 +1,10 @@
 # pecofence-battery-widget
 
-基于开源项目 [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub)（MIT 协议）打造的 **PecoFence (0.5.5+)** 桌面外设实时电量监控方案（`v2.0.0` 原生超轻量架构）。
+基于开源项目 [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub)（MIT 协议）打造的 **PecoFence (0.5.5+)** 桌面外设实时电量监控方案（`v2.0.1` 原生超轻量架构）。
 
 核心特点：
-1. **纯原生 Win32 C++17 本地采集守护服务 (`daemon-native/`)**：零 `.NET`/Python 运行时依赖，无托盘占位，仅监听 `http://127.0.0.1:19215`，支持蓝牙 Classic、BLE GATT (`0x180F`/`0x2A19`)、XInput、Windows HID Battery、RawInput 零隐私键鼠活跃鉴别与 Razer / Flydigi / Logitech HID++ / DualSense / Switch / 通用芯片协议族。常驻物理内存仅 **0.42~2.27 MB**（Private **2.94 MB**），相比旧架构降低 **90%+**。
-2. **PecoFence `api: 2` Light 层原生画布插件 (`plugins/peripheral-battery/`)**：直接运行在 PecoFence 内置 QuickJS 沙箱（仅 `~0.23 MB`），使用原生 `canvas`、`cells`、`chart`、`caption` 绘制卡片网格、彩色圆环电量条、迷你 Sparkline 折线、厂商/新鲜度页脚与 **24h/7d 历史曲线**、**30 秒扫描向导**与低电量提醒。严格通过 `DayuanJiang/PecoFence-plugins` 的 `tools/check.py` 校验。
+1. **纯原生 Win32 C++17 本地采集守护服务 (`daemon-native/`)**：无黑框运行、首次启动自动部署至 `%LOCALAPPDATA%\PecoBatteryDaemon\` 并注册 `HKCU\...\Run` 登录自启，仅监听 `http://127.0.0.1:19215`，支持蓝牙 Classic、BLE GATT (`0x180F`/`0x2A19`)、XInput、Windows HID Battery、RawInput 零隐私键鼠活跃鉴别与 Razer / Flydigi / Logitech HID++ / DualSense / Switch / 通用芯片协议族。常驻物理内存仅 **0.41~2.40 MB**（Private **2.63~2.91 MB**），相比旧架构降低 **90%+**。
+2. **PecoFence `api: 2` Light 层原生画布插件 (`plugins/peripheral-battery/`)**：直接运行在 PecoFence 内置 QuickJS 沙箱（仅 `~0.24 MB`），默认仅在鼠标悬停时展示控制栏/玻璃背景、移开仅显示已连接外设卡片（休眠外设自动隐藏直至唤醒连入）；支持彩色圆环电量条、迷你 Sparkline、**24h/7d 历史曲线**、**30 秒扫描向导**、低电量提醒与笔记本本机电池降级显示。已提交至官方插件商店（`DayuanJiang/PecoFence-plugins` PR #53）。
 3. **历史 Web 插件与 Python 脚本归档兼容**：`v1.2.0` 的 Web 插件完整保存在 `archive/web-plugin-v1.2.0/`，`daemon/`（.NET 6）与 `scripts/pecofence-battery-widget.py` 也保留用于兼容性对照或随时通过 `git checkout v1.2.0` 回滚。
 
 ---

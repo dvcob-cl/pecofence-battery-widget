@@ -1,6 +1,6 @@
 {
   "id": "peripheral-battery",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "api": 2,
   "layer": "light",
   "name": {
@@ -8,8 +8,8 @@
     "zh-CN": "外设电量监控"
   },
   "description": {
-    "en": "Ultra-lightweight real-time battery monitor for wireless mice, keyboards, headsets, and controllers with native canvas rings, sparklines, 24h/7d charts, and low-battery alerts.",
-    "zh-CN": "超轻量桌面无线外设电量监控（鼠标、键盘、耳机、手柄），基于 PecoFence Light 原生画布绘制彩色电量环与趋势折线，支持 24h/7 天曲线与低电量提醒。"
+    "en": "Ultra-lightweight real-time battery monitor for wireless mice, keyboards, headsets, and controllers with native canvas rings, hover-only chrome, auto-hidden asleep devices, 24h/7d charts, and low-battery alerts.",
+    "zh-CN": "超轻量桌面无线外设电量监控（鼠标、键盘、耳机、手柄），支持悬停显示背景控制栏、自动隐藏休眠设备、彩色圆环电量、24h/7 天曲线与低电量提醒。"
   },
   "author": "dvcob-cl",
   "minPecoFence": "0.5.0",
@@ -22,6 +22,9 @@
         }
       ]
     },
+    "links": [
+      "github.com"
+    ],
     "notify": true,
     "background": true
   },
@@ -82,6 +85,24 @@
       "label": {
         "en": "Show PC / laptop battery (hidden on desktop PCs)",
         "zh-CN": "显示本机电池（台式机自动隐藏）"
+      },
+      "default": true
+    },
+    {
+      "key": "hideAsleep",
+      "type": "switch",
+      "label": {
+        "en": "Hide asleep / idle peripherals until connected",
+        "zh-CN": "隐藏休眠或待机外设（连接后自动显示）"
+      },
+      "default": true
+    },
+    {
+      "key": "hoverControls",
+      "type": "switch",
+      "label": {
+        "en": "Show header & control bar only on hover",
+        "zh-CN": "仅鼠标悬停时显示顶栏与快捷栏"
       },
       "default": true
     }

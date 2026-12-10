@@ -1,8 +1,9 @@
-// PecoFence Light Layer Plugin v2.0.0 — Peripheral Battery Monitor
+// PecoFence Light Layer Plugin v2.0.1 — Peripheral Battery Monitor
 // Zero WebView2 / Zero external heavy runtime: renders native canvas card grid + charts via PecoFence QuickJS.
 "use strict";
 
 const DAEMON_BASE = "http://127.0.0.1:19215";
+const RELEASE_URL = "https://github.com/dvcob-cl/pecofence-battery-widget/releases/latest";
 const PREFS_DATA_FILE = "prefs.json";
 const LOW_COOLDOWN_MS = 30 * 60 * 1000;
 
@@ -10,10 +11,15 @@ const I18N = {
   "zh-CN": {
     title: "外设电量监控",
     onlineCount: "{0} 台在线",
-    daemonOffline: "守护进程未连接",
-    daemonHint: "请先运行 scripts/start-daemon.ps1 启动 PecoBatteryDaemonNative.exe (19215)",
-    noDevices: "未检测到支持电池上报的无线外设",
+    daemonOffline: "采集服务未启动",
+    daemonHint: "下载并运行 PecoBatteryDaemonNative.exe 后将自动配置开机自启并实时连接 (19215)",
+    downloadDaemon: "下载采集服务",
+    retryConnect: "重试连接",
+    noDevices: "暂无已连接外设",
     noDevicesHint: "可点击右上角 + 运行 30 秒按键探测向导",
+    asleepHiddenHint: "已隐藏 {0} 台休眠/待机外设（连接唤醒后自动显示，点击临时查看）",
+    showAsleepMenu: "显示休眠外设 ({0})",
+    hideAsleepMenu: "隐藏休眠外设",
     charging: "充电中",
     etaPrefix: "预计可用 ",
     etaUnknown: "估算采集中",
@@ -50,10 +56,15 @@ const I18N = {
   en: {
     title: "Peripheral Battery",
     onlineCount: "{0} online",
-    daemonOffline: "Daemon Offline",
-    daemonHint: "Start PecoBatteryDaemonNative.exe via scripts/start-daemon.ps1 (port 19215)",
-    noDevices: "No wireless peripherals detected",
+    daemonOffline: "Collector Offline",
+    daemonHint: "Download & run PecoBatteryDaemonNative.exe once; it registers autostart and connects locally (19215)",
+    downloadDaemon: "Download Collector",
+    retryConnect: "Retry",
+    noDevices: "No connected peripherals",
     noDevicesHint: "Click + at the top right to run the 30s probe wizard",
+    asleepHiddenHint: "{0} asleep/idle peripheral(s) hidden until connected (click to preview)",
+    showAsleepMenu: "Show asleep devices ({0})",
+    hideAsleepMenu: "Hide asleep devices",
     charging: "Charging",
     etaPrefix: "Est. ",
     etaUnknown: "Sampling…",
@@ -113,11 +124,18 @@ const state = {
   historyPoints: [],
   devices: [],
   hostBattery: null,
+  fallbackHostBattery: null,
   updatedAt: 0,
   daemonOnline: false,
   busy: false,
   hiddenIds: {},
   aliases: {},
+  tempShowAsleep: false,
+  hiddenAsleepCount: 0,
+  isHovered: false,
+  leaveTimerId: null,
+  bootRetryScheduled: false,
+  bootRetryTimerId: null,
   scanState: { active: false, done: false, remainingSec: 30, probedDevices: 0, candidates: [] },
   scanTimerId: null,
   pollTimerId: null,
@@ -299,16 +317,30 @@ function statusMeta(dev, pal) {
   return { color: pal.gray, textColor: pal.textDim, line1: txt("sleep") };
 }
 
+function isDeviceConnected(dev) {
+  if (!dev) return false;
+  return dev.status === "online" || dev.connectionState === "active";
+}
+
 function getVisibleDevices() {
   const s = pf.settings || {};
+  const hideAsleep = s.hideAsleep !== false && !state.tempShowAsleep;
   const list = [];
+  let asleepFiltered = 0;
+
   for (let i = 0; i < state.devices.length; i++) {
     const d = state.devices[i];
     if (!d || state.hiddenIds[d.id]) continue;
+    if (hideAsleep && !isDeviceConnected(d)) {
+      asleepFiltered++;
+      continue;
+    }
     list.push(d);
   }
-  if (s.showHostBattery !== false && state.hostBattery && typeof state.hostBattery.capacity === "number") {
-    const hb = state.hostBattery;
+  state.hiddenAsleepCount = asleepFiltered;
+
+  const hb = state.daemonOnline ? state.hostBattery : state.fallbackHostBattery;
+  if (s.showHostBattery !== false && hb && typeof hb.capacity === "number") {
     const hostDev = {
       id: "host:battery",
       name: txt("hostName"),
@@ -532,7 +564,7 @@ function shortPillName(dev) {
   return clipText(n.trim(), 10);
 }
 
-function appendGridCardRows(rows, devices) {
+function appendGridCardRows(rows, devices, showPillsStrip) {
   const pal = getPalette();
   const s = pf.settings || {};
   const density = s.density || "auto";
@@ -574,6 +606,7 @@ function appendGridCardRows(rows, devices) {
 
     const rowObj = {
       id: cols === 1 ? ("card:" + devices[sliceStart].id) : ("row:" + rIdx),
+      hover: "event",
       canvas: { height: cardH + 4, draw: steps },
     };
     if (rIdx === 0) rowObj.pane = "cards";
@@ -581,8 +614,8 @@ function appendGridCardRows(rows, devices) {
     rows.push(rowObj);
   }
 
-  // Quick device pills strip in multi-column layout so users can left-click any card to inspect 24h/7d history
-  if (cols >= 2 && devices.length > 0) {
+  // Quick device pills strip in multi-column layout (shown on hover when hoverControls is enabled)
+  if (showPillsStrip && cols >= 2 && devices.length > 0) {
     const pillCells = [];
     const maxPills = Math.min(6, devices.length);
     for (let i = 0; i < maxPills; i++) {
@@ -598,7 +631,7 @@ function appendGridCardRows(rows, devices) {
         tip: txt("tipDetail", displayName(d)),
       });
     }
-    rows.push({ cells: pillCells });
+    rows.push({ id: "pills_row", hover: "event", cells: pillCells });
   }
 }
 
@@ -607,7 +640,7 @@ function appendGridCardRows(rows, devices) {
 // ---------------------------------------------------------------------------
 function buildCommonMenu(devices) {
   const menu = [];
-  const maxDevs = Math.min(4, devices.length);
+  const maxDevs = Math.min(3, devices.length);
   for (let i = 0; i < maxDevs; i++) {
     const d = devices[i];
     const capText = d.status === "online" && typeof d.capacity === "number" ? " (" + d.capacity + "%)" : "";
@@ -619,6 +652,14 @@ function buildCommonMenu(devices) {
   if (devices.length > 0) menu.push({ separator: true });
   menu.push({ id: "menu_scan", title: txt("openScan") });
   menu.push({ id: "menu_refresh", title: txt("refreshNow") });
+  const s = pf.settings || {};
+  if (s.hideAsleep !== false) {
+    if (state.tempShowAsleep) {
+      menu.push({ id: "toggle_asleep", title: txt("hideAsleepMenu") });
+    } else if (state.hiddenAsleepCount > 0) {
+      menu.push({ id: "toggle_asleep", title: txt("showAsleepMenu", state.hiddenAsleepCount) });
+    }
+  }
   const hiddenCount = Object.keys(state.hiddenIds).length;
   if (hiddenCount > 0) {
     menu.push({ id: "menu_unhide_all", title: txt("unhideAll", hiddenCount) });
@@ -641,33 +682,54 @@ function buildCaption(devices) {
 
 function buildGridView() {
   const pal = getPalette();
+  const s = pf.settings || {};
   const devices = getVisibleDevices();
   const onlineN = countOnline(devices);
   const rows = [];
+  const showChrome = (s.hoverControls === false) || state.isHovered || !state.daemonOnline || devices.length === 0;
 
-  const headerColor = state.daemonOnline ? (onlineN > 0 ? pal.green : pal.orange) : pal.red;
-  const headerText = state.daemonOnline
-    ? txt("title") + "  ·  " + txt("onlineCount", onlineN)
-    : txt("title") + "  ·  " + txt("daemonOffline");
+  if (showChrome) {
+    const headerColor = state.daemonOnline ? (onlineN > 0 ? pal.green : pal.orange) : pal.red;
+    const headerText = state.daemonOnline
+      ? txt("title") + "  ·  " + txt("onlineCount", onlineN)
+      : txt("title") + "  ·  " + txt("daemonOffline");
 
-  rows.push({
-    cells: [
-      { id: "hdr_status", text: "● " + headerText, bold: true, color: headerColor, fill: true },
-      { id: "scan", text: "+", width: 30, align: "center", tip: txt("tipScan"), bold: true },
-      { id: "refresh", text: "↻", width: 30, align: "center", tip: txt("tipRefresh"), bold: true },
-    ],
-  });
+    rows.push({
+      id: "hdr_row",
+      hover: "event",
+      cells: [
+        { id: "hdr_status", text: "● " + headerText, bold: true, color: headerColor, fill: true },
+        { id: "scan", text: "+", width: 30, align: "center", tip: txt("tipScan"), bold: true },
+        { id: "refresh", text: "↻", width: 30, align: "center", tip: txt("tipRefresh"), bold: true },
+      ],
+    });
+  }
 
   if (!state.daemonOnline) {
+    if (devices.length > 0) {
+      appendGridCardRows(rows, devices, showChrome);
+    }
     rows.push({ separator: true });
-    rows.push({ id: "refresh", text: txt("daemonOffline"), color: "red", bold: true, icon: "⚠" });
-    rows.push({ id: "refresh", text: txt("daemonHint"), size: "small", color: "gray" });
+    rows.push({ id: "offline_title", hover: "event", text: txt("daemonOffline"), color: "red", bold: true, icon: "⚠" });
+    rows.push({ id: "offline_hint", hover: "event", text: txt("daemonHint"), size: "small", color: "gray" });
+    rows.push({
+      id: "offline_actions",
+      hover: "event",
+      cells: [
+        { id: "download_daemon", text: "⬇ " + txt("downloadDaemon"), align: "center", fill: true, color: pal.blue, bold: true },
+        { id: "refresh", text: "↻ " + txt("retryConnect"), align: "center", fill: true },
+      ],
+    });
   } else if (devices.length === 0) {
     rows.push({ separator: true });
-    rows.push({ text: txt("noDevices"), color: "gray", icon: "🔍" });
-    rows.push({ text: txt("noDevicesHint"), size: "small", color: "gray" });
+    rows.push({ id: "empty_title", hover: "event", text: txt("noDevices"), color: "gray", icon: "💤" });
+    if (state.hiddenAsleepCount > 0) {
+      rows.push({ id: "toggle_asleep", hover: "event", text: txt("asleepHiddenHint", state.hiddenAsleepCount), size: "small", color: "gray" });
+    } else {
+      rows.push({ id: "empty_hint", hover: "event", text: txt("noDevicesHint"), size: "small", color: "gray" });
+    }
   } else {
-    appendGridCardRows(rows, devices);
+    appendGridCardRows(rows, devices, showChrome);
   }
 
   return {
@@ -866,6 +928,20 @@ function savePrefs() {
   } catch (_) {}
 }
 
+function refreshFallbackHostBattery() {
+  if (!pf.sys || !pf.sys.battery) return;
+  try {
+    pf.sys.battery().then(function (bat) {
+      if (bat && typeof bat.percent === "number") {
+        state.fallbackHostBattery = { capacity: bat.percent, charging: !!bat.plugged };
+      } else {
+        state.fallbackHostBattery = null;
+      }
+      render();
+    }).catch(function () {});
+  } catch (_) {}
+}
+
 function fetchDevices(forceRescan) {
   if (state.busy && !forceRescan) return Promise.resolve();
   state.busy = true;
@@ -877,6 +953,7 @@ function fetchDevices(forceRescan) {
   return req.then(function (resp) {
     if (!resp || resp.status !== 200 || !resp.body) {
       state.daemonOnline = false;
+      refreshFallbackHostBattery();
       return;
     }
     const data = JSON.parse(resp.body);
@@ -887,6 +964,14 @@ function fetchDevices(forceRescan) {
     FeatureRegistry.runHook(state.devices);
   }).catch(function () {
     state.daemonOnline = false;
+    refreshFallbackHostBattery();
+    if (!state.bootRetryScheduled) {
+      state.bootRetryScheduled = true;
+      state.bootRetryTimerId = pf.after(6, function () {
+        state.bootRetryTimerId = null;
+        if (!state.daemonOnline) fetchDevices(false);
+      });
+    }
   }).finally(function () {
     state.busy = false;
     render();
@@ -963,6 +1048,15 @@ function abortScanFlow() {
 function handleAction(actionId) {
   if (!actionId) return;
 
+  if (actionId === "download_daemon") {
+    try { pf.open(RELEASE_URL); } catch (_) {}
+    return;
+  }
+  if (actionId === "toggle_asleep") {
+    state.tempShowAsleep = !state.tempShowAsleep;
+    render();
+    return;
+  }
   if (actionId === "refresh" || actionId === "menu_refresh") {
     fetchDevices(true);
     return;
@@ -1081,7 +1175,32 @@ pf.on("command", function (e) {
   handleAction(e && e.id);
 });
 
+pf.on("enter", function () {
+  if (state.leaveTimerId) {
+    pf.cancel(state.leaveTimerId);
+    state.leaveTimerId = null;
+  }
+  if (!state.isHovered) {
+    state.isHovered = true;
+    render();
+  }
+});
+
+pf.on("leave", function () {
+  if (!state.leaveTimerId) {
+    state.leaveTimerId = pf.after(1, function () {
+      state.leaveTimerId = null;
+      if (state.isHovered) {
+        state.isHovered = false;
+        render();
+      }
+    });
+  }
+});
+
 pf.on("stop", function () {
   if (state.pollTimerId) pf.cancel(state.pollTimerId);
   if (state.scanTimerId) pf.cancel(state.scanTimerId);
+  if (state.leaveTimerId) pf.cancel(state.leaveTimerId);
+  if (state.bootRetryTimerId) pf.cancel(state.bootRetryTimerId);
 });
