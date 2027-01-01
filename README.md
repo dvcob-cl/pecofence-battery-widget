@@ -1,11 +1,19 @@
-# pecofence-battery-widget
+# pecofence-battery-widget (`battery-monitor`)
 
-基于开源项目 [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub)（MIT 协议）打造的 **PecoFence (0.5.5+)** 桌面外设实时电量监控方案（`v2.0.1` 原生超轻量架构）。
+面向 **PecoFence (0.5.0+)** 官方插件商店的纯内置 API 超轻量**本机/笔记本电池监控小工具**（`v3.0.0` / 插件版本 `1.0.0`）。
 
-核心特点：
-1. **纯原生 Win32 C++17 本地采集守护服务 (`daemon-native/`)**：无黑框运行、首次启动自动部署至 `%LOCALAPPDATA%\PecoBatteryDaemon\` 并注册 `HKCU\...\Run` 登录自启，仅监听 `http://127.0.0.1:19215`，支持蓝牙 Classic、BLE GATT (`0x180F`/`0x2A19`)、XInput、Windows HID Battery、RawInput 零隐私键鼠活跃鉴别与 Razer / Flydigi / Logitech HID++ / DualSense / Switch / 通用芯片协议族。常驻物理内存仅 **0.41~2.40 MB**（Private **2.63~2.91 MB**），相比旧架构降低 **90%+**。
-2. **PecoFence `api: 2` Light 层原生画布插件 (`plugins/peripheral-battery/`)**：直接运行在 PecoFence 内置 QuickJS 沙箱（仅 `~0.24 MB`），默认仅在鼠标悬停时展示控制栏/玻璃背景、移开仅显示已连接外设卡片（休眠外设自动隐藏直至唤醒连入）；支持彩色圆环电量条、迷你 Sparkline、**24h/7d 历史曲线**、**30 秒扫描向导**、低电量提醒与笔记本本机电池降级显示。已提交至官方插件商店（`DayuanJiang/PecoFence-plugins` PR #53）。
-3. **历史 Web 插件与 Python 脚本归档兼容**：`v1.2.0` 的 Web 插件完整保存在 `archive/web-plugin-v1.2.0/`，`daemon/`（.NET 6）与 `scripts/pecofence-battery-widget.py` 也保留用于兼容性对照或随时通过 `git checkout v1.2.0` 回滚。
+> 响应官方插件商店审核反馈（商店不收录需在外部下载二进制程序的插件）：本仓库当前 `plugins/battery-monitor/` 已重构为 **零外部程序、零联网请求、零 WebView2** 的纯 `api: 1` `light` 层插件，直接调用 PecoFence 内置 `pf.sys.battery()` API 运行。
+> 历史无线外设多协议版（`peripheral-battery v2.0.1` + 原生 C++17 守护进程）仍完整保留在 Git Tag `v2.0.1` 及 `daemon-native/` 中供自用与回溯。
+
+---
+
+## 核心特性
+
+- **纯原生 Light 画布**：圆角卡片 + 28 段彩色圆环电量条（充电蓝/绿/橙/红）、供电状态、预计剩余续航/充满时间、迷你 Sparkline 与上次充满时间（QuickJS 仅占 `~0.21 MB`）。
+- **24h / 7 天本地历史曲线**：通过 `pf.data` 持久化最多 7 天电量采样（`battery-history.json`），原生 `chart` 展示趋势、平均耗电/充电速率与最高/最低值。
+- **悬停显示控制栏 & 透明悬浮**：默认 `hoverControls` 开启，移开鼠标后隐藏顶栏仅保留卡片；搭配 PecoFence 栅栏「背景透明度：全透明」+「标题栏：悬停时显示」即可透明悬浮。
+- **低电量 / 充满电双提醒**：支持自定义低电量阈值（30 分钟冷却，回升 +5% 重置）与充满电阈值提醒，可选提示音。
+- **多语言与台式机降级**：支持 `en` / `zh-CN` / `zh-TW` / `ja` / `ko`；台式机无电池环境自动展示友好提示卡片，零报错。
 
 ---
 
@@ -13,63 +21,34 @@
 
 ```text
 .
-├── daemon-native/                  # C++17 原生 Win32 本地采集守护进程与 32 项单元测试
-│   ├── src/                        # types / hid_native / drivers / providers / coordinator / http_server / main
-│   └── tests/                      # 原生 C++ 单元测试套件
 ├── plugins/
-│   └── peripheral-battery/         # PecoFence api: 2 Light 层原生画布插件（可直接用于插件商店 PR）
-├── archive/
-│   └── web-plugin-v1.2.0/          # v1.2.0 WebView2 插件归档备份
-├── daemon/                         # 历史 .NET 6 本地守护进程（已由 daemon-native/ 替代）
-├── scripts/                        # 原生构建、启停、开机自启、本地部署与商店合规校验脚本
-├── docs/                           # 详细架构、协议 API 与审核合规文档
-├── CHANGELOG.md                    # 语义化版本变更与实测内存记录
-└── PROJECT_MEMORY.md               # 项目上下文记忆与技术决策索引
+│   └── battery-monitor/            # 官方商店插件目录（api: 1, layer: light, 零外部程序）
+│       ├── plugin.json
+│       ├── main.js
+│       ├── README.md
+│       ├── screenshot.png          # 640×400 英文商店截图
+│       └── screenshot.zh.png       # 640×400 中文商店截图
+├── scripts/
+│   ├── run-store-checks.ps1        # 官方 tools/check.py 合规自检
+│   └── deploy-local-pecofence.ps1  # 本地测试部署脚本
+├── daemon-native/                  # 历史无线外设 C++17 守护进程源码（归档备查）
+├── archive/web-plugin-v1.2.0/      # 历史 Web 插件归档
+├── CHANGELOG.md
+└── PROJECT_MEMORY.md
 ```
 
 ---
 
-## 快速开始
-
-### 1. 编译并启动原生 C++ 守护进程
-
-需要已安装 Visual Studio 2022 BuildTools (C++ x64) 与 Windows SDK。在 PowerShell 中执行：
+## 常用命令
 
 ```powershell
-.\scripts\build-daemon.ps1
-.\scripts\start-daemon.ps1
-```
+# 运行官方商店合规自检（tools/check.py）
+.\scripts\run-store-checks.ps1
 
-运行原生单元测试并验证本地接口：
-
-```powershell
-& "$env:LOCALAPPDATA\PecoBatteryDaemon\PecoBatteryDaemonNativeTests.exe"
-curl.exe --noproxy "*" http://127.0.0.1:19215/api/devices
-```
-
-> 可选：运行 `.\scripts\install-autostart.ps1` 注册静默登录启动项。
-
-### 2. 部署到 PecoFence 本地插件目录并启用
-
-```powershell
+# 部署到本地 PecoFence 插件目录（无 BOM current.txt）
 .\scripts\deploy-local-pecofence.ps1 -Mode local-install
 ```
 
-部署后重启一次 PecoFence，并在插件列表或通过 `pecofence-cli` 将目标围栏绑定为 `plugin:peripheral-battery`：
+## 许可
 
-```powershell
-pecofence-cli fence set <FENCE_ID> scriptPath "plugin:peripheral-battery" --string
-```
-
-### 3. 运行官方插件商店合规校验
-
-```powershell
-.\scripts\run-store-checks.ps1
-```
-
----
-
-## 许可与致谢
-
-- 本项目以 **MIT License** 开源，详见 [LICENSE](LICENSE)。
-- 外设电池采集协议与仪表盘视觉灵感来源于开源项目 [battery-hub/battery-hub](https://github.com/battery-hub/battery-hub)。
+本项目以 **MIT License** 开源，详见 [LICENSE](LICENSE)。

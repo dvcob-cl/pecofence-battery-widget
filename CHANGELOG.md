@@ -4,6 +4,30 @@
 
 ---
 
+## [v3.0.0] - 2027-01-02
+
+### 官方商店审核反馈重构：纯内置 API 本机电池监控 (`plugins/battery-monitor/` `1.0.0`)
+响应 `DayuanJiang/PecoFence-plugins` PR #53 审核反馈（商店不收录需在商店外下载外部程序的插件，但明确欢迎纯内置 `pf.sys.battery()` 的本机/笔记本电池版）：
+
+- **移除全部外部程序与网络权限**：`plugins/` 替换为全新的 `plugins/battery-monitor/`（`id: "battery-monitor"`, `version: "1.0.0"`, `api: 1`, `layer: "light"`, `minPecoFence: "0.5.0"`），仅声明 `notify` 与 `background` 两项权限，**零网络、零 `loopback`、零 `links`、零外部程序**。
+- **核心功能**：
+  - 原生 `canvas` 绘制圆角卡片、28 段平滑彩色电量环（充电蓝/绿/橙/红）、供电状态、预计剩余续航或预计充满时间、近期 Sparkline 与上次充满时间；
+  - `pf.data` 本地持久化 7 天历史采样（`battery-history.json`），支持原生 `chart` 24h / 7d 曲线、平均充/放电速率与最高/最低统计；
+  - 保留 `hoverControls`（默认仅悬停显示顶栏与按钮）、多语言（`en` / `zh-CN` / `zh-TW` / `ja` / `ko`）、低电量 & 充满电双提醒、折叠 `caption` 与台式机无电池静默降级；
+  - 重新生成严格 `640×400` PNG 双语商店截图（`screenshot.png` `49,757 B`、`screenshot.zh.png` `52,890 B`）。
+- **校验与宿主实测**：
+  - 最新官方 `tools/check.py plugins/battery-monitor --pr-author dvcob-cl`：`RESULT: PASS`；
+  - 隔离 PecoFence `0.5.5` QuickJS 宿主实测：`2 ms` 启动，内存仅占用 `221,247 bytes`（`~0.21 MB`），零 JS/字段警告；
+  - 无头 Edge 沙箱逻辑全分支仿真通过（`restRows: 1`, `hoverRows: 2`, `drawSteps: 37`, `hasChart: true`, `alerts: 2`, `desktopSafe: true`）。
+
+### 回滚方式 (Rollback)
+如需回退至带外部外设采集守护进程的 `v2.0.1` 版本：
+```powershell
+git checkout v2.0.1
+```
+
+---
+
 ## [v2.0.1] - 2026-12-10
 
 ### 优化内容 (Added & Changed)

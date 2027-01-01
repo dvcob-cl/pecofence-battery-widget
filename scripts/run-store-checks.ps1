@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$pluginDir = Join-Path $root "plugins\peripheral-battery"
+$pluginDir = Join-Path $root "plugins\battery-monitor"
 $manifest = Get-Content (Join-Path $pluginDir "plugin.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $layer = [string]$manifest.layer
 $checkCache = Join-Path $env:TEMP "pecofence-store-tools"
@@ -23,7 +23,7 @@ if (-not (Test-Path $agentsMd)) {
 Write-Host "=== 1. Running PecoFence-plugins tools/check.py (layer=$layer) ===" -ForegroundColor Cyan
 $fakeRepo = Join-Path $checkCache "repo"
 $fakeTools = Join-Path $fakeRepo "tools"
-$fakePlugin = Join-Path $fakeRepo "plugins\peripheral-battery"
+$fakePlugin = Join-Path $fakeRepo "plugins\battery-monitor"
 if (Test-Path $fakeRepo) { Remove-Item $fakeRepo -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $fakeTools, $fakePlugin | Out-Null
 Copy-Item -Path (Join-Path $pluginDir "*") -Destination $fakePlugin -Recurse -Force
@@ -33,7 +33,7 @@ Copy-Item -Path $webCheckPy -Destination (Join-Path $fakeTools "web-check.py") -
 
 Push-Location $fakeRepo
 try {
-    python "tools\check.py" "plugins/peripheral-battery"
+    python "tools\check.py" "plugins/battery-monitor" --pr-author dvcob-cl
     if ($LASTEXITCODE -ne 0) {
         throw "check.py reported failure!"
     }

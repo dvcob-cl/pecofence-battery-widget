@@ -6,7 +6,7 @@
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$pluginSrc = Join-Path $root "plugins\peripheral-battery"
+$pluginSrc = Join-Path $root "plugins\battery-monitor"
 $manifest = Get-Content (Join-Path $pluginSrc "plugin.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $pluginId = $manifest.id
 $version = $manifest.version

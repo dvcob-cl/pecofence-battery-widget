@@ -1,0 +1,112 @@
+{
+  "id": "battery-monitor",
+  "version": "1.0.0",
+  "api": 1,
+  "layer": "light",
+  "name": {
+    "en": "Battery Monitor",
+    "zh-CN": "本机电池监控",
+    "zh-TW": "本機電池監控",
+    "ja": "バッテリーモニター",
+    "ko": "배터리 모니터"
+  },
+  "description": {
+    "en": "Lightweight laptop battery widget using PecoFence's built-in API: colored ring gauge, 24h/7d history chart, ETA, hover-only controls, and low/full alerts. No external program or network.",
+    "zh-CN": "超轻量本机/笔记本电池监控小工具（纯内置 API，零外部程序、零联网）：彩色圆环电量、24h/7 天曲线、续航估算、悬停显示顶栏与低电/充满提醒。",
+    "zh-TW": "超輕量本機/筆電電池監控小工具（純內建 API，零外部程式、零聯網）：彩色圓環電量、24h/7 天曲線、續航估算、懸停顯示頂列與低電/充飽提醒。",
+    "ja": "PecoFence 内蔵 API のみで動作する軽量ノート PC バッテリー監視ウィジェット：リング表示、24h/7日グラフ、残り時間予測、ホバー表示、低電量/満充電通知。",
+    "ko": "외부 프로그램 없이 내장 API로 동작하는 초경량 노트북 배터리 모니터: 링 게이지, 24h/7일 그래프, 남은 시간 예측, 호버 컨트롤 및 알림."
+  },
+  "author": "dvcob-cl",
+  "minPecoFence": "0.5.0",
+  "permissions": {
+    "notify": true,
+    "background": true
+  },
+  "settings": [
+    {
+      "key": "pollSeconds",
+      "type": "number",
+      "label": {
+        "en": "Refresh interval (seconds)",
+        "zh-CN": "刷新间隔（秒）",
+        "zh-TW": "重新整理間隔（秒）",
+        "ja": "更新間隔（秒）",
+        "ko": "새로고침 간격(초)"
+      },
+      "default": 30
+    },
+    {
+      "key": "lowThreshold",
+      "type": "number",
+      "label": {
+        "en": "Low-battery alert (%)",
+        "zh-CN": "低电量提醒阈值（%）",
+        "zh-TW": "低電量提醒閾值（%）",
+        "ja": "低バッテリー通知しきい値（%）",
+        "ko": "배터리 부족 알림(%)"
+      },
+      "default": 20
+    },
+    {
+      "key": "enableLowNotify",
+      "type": "switch",
+      "label": {
+        "en": "Enable low-battery notifications",
+        "zh-CN": "启用低电量桌面提醒",
+        "zh-TW": "啟用低電量桌面提醒",
+        "ja": "低バッテリー通知を有効にする",
+        "ko": "배터리 부족 알림 사용"
+      },
+      "default": true
+    },
+    {
+      "key": "enableFullNotify",
+      "type": "switch",
+      "label": {
+        "en": "Enable full-charge notifications",
+        "zh-CN": "启用充满电桌面提醒",
+        "zh-TW": "啟用充滿電桌面提醒",
+        "ja": "満充電通知を有効にする",
+        "ko": "완충 알림 사용"
+      },
+      "default": false
+    },
+    {
+      "key": "fullThreshold",
+      "type": "number",
+      "label": {
+        "en": "Full-charge alert (%)",
+        "zh-CN": "充满提醒阈值（%）",
+        "zh-TW": "充滿提醒閾值（%）",
+        "ja": "満充電通知しきい値（%）",
+        "ko": "완충 알림(%)"
+      },
+      "default": 100
+    },
+    {
+      "key": "notifySound",
+      "type": "switch",
+      "label": {
+        "en": "Play notification sound",
+        "zh-CN": "提醒时播放提示音",
+        "zh-TW": "提醒時播放提示音",
+        "ja": "通知音を鳴らす",
+        "ko": "알림음 재생"
+      },
+      "default": false
+    },
+    {
+      "key": "hoverControls",
+      "type": "switch",
+      "label": {
+        "en": "Show header & controls only on hover",
+        "zh-CN": "仅鼠标悬停时显示顶栏与按钮",
+        "zh-TW": "僅滑鼠懸停時顯示頂列與按鈕",
+        "ja": "ホバー時のみヘッダーとボタンを表示",
+        "ko": "마우스 호버 시에만 헤더/버튼 표시"
+      },
+      "default": true
+    }
+  ]
+}
